@@ -38,7 +38,10 @@
 #      website it serves is generated into its image at build time (see
 #      docker/Dockerfile.site) -- a recreate alone, which is all step 4 does,
 #      would keep serving the pages baked into the previous image.
-#   3. Runs `certbot renew --quiet`, which is a no-op unless the cert is
+#   3. Installs certbot's renewal hooks (tools/install-certbot-hooks.sh:
+#      stop nginx so the standalone challenge can bind port 80, then relink
+#      and bring it back), then runs `certbot renew --quiet`, which is a
+#      no-op unless the cert is
 #      within 30 days of expiry (Let's Encrypt's own renewal window) --
 #      calling it unconditionally on every run is what makes this script
 #      "handle renewing the cert" with no separate reminder to run it.
@@ -194,6 +197,7 @@ fi
 REPO_DIR="${FROZEN_BUBBLE_REPO:-/home/$RUN_AS/gr/frozen-bubble-sdl3}"
 COMPOSE_DIR="$REPO_DIR/docker"
 LINK_CERTS="$REPO_DIR/tools/link-fb-certs.sh"
+CERT_HOOKS="$REPO_DIR/tools/install-certbot-hooks.sh"
 
 # certbot renew reads/writes /etc/letsencrypt (0700 root), and docker on
 # hosts where the repo owner isn't in the docker group needs sudo too --
@@ -251,6 +255,15 @@ log "== rebuilding and restarting fb-server + discord-relay + nginx =="
 ( cd "$COMPOSE_DIR" && docker compose up -d --build fb-server discord-relay nginx )
 
 if [ "$DO_RENEW" -eq 1 ]; then
+    # The hooks stop nginx so certbot's standalone challenge can bind port
+    # 80, then relink and bring nginx back. Without them every renewal
+    # failed on the port and the cert expired. Installed every run, so a
+    # moved checkout or new domain is picked up; absent from an old
+    # checkout, in which case renewal is left as it was.
+    if [ -x "$CERT_HOOKS" ]; then
+        log "== installing certbot renewal hooks =="
+        FROZEN_BUBBLE_REPO="$REPO_DIR" "$CERT_HOOKS" "$DOMAIN"
+    fi
     log "== renewing certs (no-op unless within 30 days of expiry) =="
     certbot renew --quiet
 else

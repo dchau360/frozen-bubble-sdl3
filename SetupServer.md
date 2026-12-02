@@ -137,6 +137,24 @@ renewal) is always safe — see the script's own header for details. Domain is
 a required argument; there's no default, since this script is shared across
 every hoster's own server.
 
+Then let renewals get past nginx:
+
+```bash
+sudo tools/install-certbot-hooks.sh yourdomain.com
+sudo certbot renew --dry-run --no-random-sleep-on-renew   # should end in "succeeded"
+```
+
+The cert came from certbot's standalone mode, so every renewal starts its own
+web server on port 80 for the challenge, and nginx is already listening there.
+Without these hooks each attempt fails with "Could not bind TCP port 80",
+quietly, until the cert expires and browser players are cut off. The script
+puts two small hooks in `/etc/letsencrypt/renewal-hooks/`: one stops nginx
+just before a renewal, the other runs `tools/link-fb-certs.sh` just after,
+which serves the new cert and brings nginx back even if the renewal failed.
+They only run when a renewal is due, about every two months, and browser
+players lose the connection for a few seconds then. `tools/update-server.sh`
+reinstalls them on every run.
+
 ---
 
 ## Step 7 — Start the Server
@@ -734,6 +752,10 @@ this section. To do it manually:
 sudo certbot renew
 sudo tools/link-fb-certs.sh yourdomain.com   # relinks + recreates nginx to serve it
 ```
+
+With the hooks from Step 6 installed, `certbot renew` stops and restarts nginx
+itself; without them it fails on port 80 while nginx is running, so stop it
+first (`docker compose stop nginx` in `docker/`).
 
 `certbot renew` alone is not enough — see Step 6 above for why nginx keeps
 serving the old cert until the container is recreated, which is what
