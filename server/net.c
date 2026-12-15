@@ -367,6 +367,7 @@ void conn_terminated(int fd, char* reason)
 {
         if (g_list_find(new_conns, GINT_TO_POINTER(fd))) {  // we can be recursively called if two players disconnect at the exact same time
                 l2(OUTPUT_TYPE_CONNECT, "[%d] Closing connection: %s", fd, reason);
+                game_flush_pending_for(fd);   // before its account and tags are cleared below
                 SOCKET_CLOSE(fd);
                 ws_reset(fd);
                 if (ws_pending[fd]) {

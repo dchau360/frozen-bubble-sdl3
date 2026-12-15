@@ -260,6 +260,68 @@ class RoundRecordingTest(WeeklyTestBase):
         self.assertEqual(me, "0,1,1,0,1,2")
 
 
+class PendingRoundFlushTest(WeeklyTestBase):
+    """A round's result waits up to PENDING_STATS_TIMEOUT_SECS for every
+    seat's 'S'. Nothing may change the roster or start the next round under
+    it: a player leaving and the next round's first 'n' both flush it first.
+    The timeout is set long here so only the flush can have posted it."""
+
+    def seat(self, seats):
+        socks = [self.connect(n) for n in seats]
+        host = socks[0]
+        host.sendall(f"FB/1.3 CREATE {seats[0]} 5\n".encode())
+        self.assertIn(b"CREATE: OK", recv_until(host, b"CREATE:"))
+        for n, s in zip(seats[1:], socks[1:]):
+            s.sendall(f"FB/1.3 JOIN {seats[0]} {n}\n".encode())
+            self.assertIn(b"JOIN: OK", recv_until(s, b"JOIN:"))
+        host.sendall(b"FB/1.3 START\n")
+        self.assertIn(b"START: OK", recv_until(host, b"START:"))
+        for s in socks:
+            s.sendall(b"FB/1.3 OK_GAME_START\n")
+            self.assertIn(b"OK_GAME_START: OK", recv_until(s, b"OK_GAME_START:"))
+        self.drain()
+        return socks
+
+    def results(self, datagrams):
+        return [d for d in datagrams if d.startswith("RESULT")]
+
+    def test_leaving_before_the_post_still_takes_the_loss(self):
+        self.start(extra_env={"FB_SERVER_PENDING_STATS_TIMEOUT_SECS": "30"})
+        host, guest = self.seat(["host", "guest"])
+        host.sendall(b"?Fhost\n")
+        host.sendall(b"?S0:5:0:0:0:0\n")
+        time.sleep(0.3)
+        self.assertEqual(self.results(self.drain(0.3)), [], "guest has not reported yet")
+        guest.close()
+        self.assertEqual(len(self.results(self.drain(2.0))), 1, "leaving flushed the post")
+        _, wins, losses, _, _ = self.weekly(host)
+        self.assertEqual(wins, f"{self.acct.tagged('host')}=1")
+        self.assertEqual(losses, f"{self.acct.tagged('guest')}=1")
+
+    def test_everyone_leaving_still_posts_the_round(self):
+        self.start(extra_env={"FB_SERVER_PENDING_STATS_TIMEOUT_SECS": "30"})
+        host, guest = self.seat(["host", "guest"])
+        host.sendall(b"?Fguest\n")
+        time.sleep(0.3)
+        host.close()
+        guest.close()
+        self.assertEqual(len(self.results(self.drain(2.0))), 1)
+        s = self.connect("watcher")
+        _, wins, losses, _, _ = self.weekly(s)
+        self.assertEqual(wins, f"{self.acct.tagged('guest')}=1")
+        self.assertEqual(losses, f"{self.acct.tagged('host')}=1")
+
+    def test_next_round_starting_early_flushes_the_post_first(self):
+        self.start(extra_env={"FB_SERVER_PENDING_STATS_TIMEOUT_SECS": "30"})
+        host, guest = self.seat(["host", "guest"])
+        host.sendall(b"?Fhost\n")
+        host.sendall(b"?S0:0:0:0:0:0\n")
+        time.sleep(0.3)
+        self.assertEqual(self.results(self.drain(0.3)), [])
+        host.sendall(b"?n\n")
+        self.assertEqual(len(self.results(self.drain(2.0))), 1, "the first 'n' flushed round one's post")
+
+
 class DefaultNickTest(WeeklyTestBase):
     """Names the game fills in for a player who never chose one are shared by
     strangers, so they never get a weekly line."""

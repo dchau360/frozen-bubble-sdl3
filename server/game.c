@@ -2115,11 +2115,14 @@ static int report_round_result(struct game* g, const char* winner_nick)
  * to catch a report that never arrives (a player who disconnects
  * mid-report, or an older client that never sends 'S' at all).
  *
- * Deliberately re-reads live g-> state (players_number, players_nick[], ...)
- * rather than a snapshot taken at 'F' time, since a player can leave during
- * the wait -- same reasoning build_roster_csv()/build_wins_csv() already
- * apply to every other round-result field, just now also true of the
- * window between 'F' and this firing. */
+ * Reads live g-> state (players_number, players_nick[], ...) rather than a
+ * snapshot taken at 'F' time. That is safe because nothing is allowed to
+ * change the roster or start the next round under a pending post: a player
+ * leaving (player_part_game_) and the next round's first 'n' both flush it
+ * first, with now = INT64_MAX. Before that, leaving inside the wait dodged
+ * the weekly loss, the last player leaving freed the room with its post
+ * never sent, and a quick 'n' let round two's shots be wiped by round one's
+ * late reset. */
 /* Adds this round to the weekly rankings (weeklystats.c). Runs at the same
  * deferred moment as the Discord RESULT post, so every seat's popped count
  * that is going to arrive has arrived. Bots are skipped entirely; humans
@@ -2346,8 +2349,14 @@ void process_msg_prio_(int fd, char* msg, ssize_t len, struct game* g)
                         /* Only the first 'n' after an 'F' starts the next
                          * round's clock -- the rest are the other seats'
                          * auto-replies to it. */
-                        if (g->result_posted)
+                        if (g->result_posted) {
+                                /* Round one's post goes out before round two's
+                                 * first shot is tallied, or its reset would
+                                 * wipe that shot. */
+                                if (g->stats_pending)
+                                        maybe_fire_pending_result(g, INT64_MAX);
                                 g->round_started_us = g_get_monotonic_time();
+                        }
                         g->result_posted = 0;
                 } else if (len >= 4 && msg[1] == 'i' && is_input_tag_ok(msg[2])) {
                         /* Which device this player is currently shooting with,
@@ -2479,6 +2488,13 @@ void process_msg_prio(int fd, char* msg, ssize_t len)
         process_msg_prio_(fd, msg, len, NULL);
 }
 
+void game_flush_pending_for(int fd)
+{
+        struct game* g = find_game_by_fd(fd);
+        if (g && g->stats_pending)
+                maybe_fire_pending_result(g, INT64_MAX);
+}
+
 void player_part_game(int fd)
 {
         player_part_game_(fd, NULL);
@@ -2496,7 +2512,14 @@ void player_part_game_(int fd, char* reason)
         if (g) {
                 char * save_nick;
                 int j;
-                int i = find_player_number(g, fd);
+                int i;
+                /* A round result still waiting on stragglers goes out now,
+                 * with the leaver still seated: they take their weekly loss
+                 * and appear in the post, and the last player out cannot free
+                 * the room with it unsent. */
+                if (g->stats_pending)
+                        maybe_fire_pending_result(g, INT64_MAX);
+                i = find_player_number(g, fd);
                 int was_playing = (g->status == GAME_STATUS_PLAYING);
                 int leaving_player_index = i;
                 int save_id = g->players_id[i];

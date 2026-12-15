@@ -33,6 +33,10 @@ void game_tick(int64_t now);
 int games_have_pending_stats(void);
 
 void player_part_game(int fd);
+/* Sends fd's room's pending round result now, while the connection's
+ * account, nick and tags are still set (conn_terminated clears them before
+ * it parts the game). */
+void game_flush_pending_for(int fd);
 void player_part_game_(int fd, char* reason);
 
 int process_msg(int fd, char* msg);
