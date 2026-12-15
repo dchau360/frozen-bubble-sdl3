@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.4.172
+
+- **Popups no longer let input through to the screen behind them.** With the guide, the team picker or the Report / Block page open, typing no longer went into a lobby field underneath, the room's A key no longer opened the team picker on top of the guide, and a tap on a chat line or the connecting indicator behind the guide no longer acted on it. Every popup in the menus now takes all keys, typing and taps while it is open.
+
 ## v2.4.171
 
 - **Pick start level works on phones and tablets.** The screen only took typed digits, so a tap just started level 1. It now has -10, -1, +1, +10 and START buttons, and in the browser on a phone or tablet it asks for the level in a popup as it opens. On a keyboard, LEFT/RIGHT step by 1 and UP/DOWN by 10.
