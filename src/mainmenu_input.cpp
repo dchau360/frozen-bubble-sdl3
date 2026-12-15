@@ -230,9 +230,7 @@ void MainMenu::HandleInput(SDL_Event *e){
                         // Enter chat mode
                         networkInputMode = 4;
                         networkChatInput[0] = '\0';
-                        SDL_StopTextInput(SDL_GetKeyboardFocus());
-                        SDL_StartTextInput(SDL_GetKeyboardFocus());
-                        SetTextInputAreaLogical(const_cast<SDL_Renderer*>(renderer), {160, 152, 320, 20});
+                        menutext::Open(const_cast<SDL_Renderer*>(renderer), kNetFieldArea);
                         AudioMixer::Instance()->PlaySFX("menu_selected");
                     }
                     break;
@@ -241,9 +239,7 @@ void MainMenu::HandleInput(SDL_Event *e){
                         // Enter username change mode
                         networkInputMode = 5;
                         networkUsername[0] = '\0';
-                        SDL_StopTextInput(SDL_GetKeyboardFocus());
-                        SDL_StartTextInput(SDL_GetKeyboardFocus());
-                        SetTextInputAreaLogical(const_cast<SDL_Renderer*>(renderer), {160, 152, 320, 20});
+                        menutext::Open(const_cast<SDL_Renderer*>(renderer), kNetFieldArea);
                         AudioMixer::Instance()->PlaySFX("menu_selected");
                     }
                     break;
@@ -292,33 +288,39 @@ void MainMenu::HandleInput(SDL_Event *e){
     }
 }
 
+menutext::Field MainMenu::NetChatField() {
+    return {networkChatInput, sizeof(networkChatInput), sizeof(networkChatInput) - 1, menutext::Chars::Any};
+}
+menutext::Field MainMenu::NetNickField() {
+    return {networkPreNick, sizeof(networkPreNick), 15, menutext::Chars::Any};
+}
+menutext::Field MainMenu::NetHostField() {
+    return {networkHost, sizeof(networkHost), sizeof(networkHost) - 1, menutext::Chars::Host};
+}
+
+// The net panel's text field being typed into right now, if any: lobby chat
+// (mode 4), the lobby's change-name (5), the server list's name (11) and the
+// manual-entry host while its keyboard is open (8).
+bool MainMenu::ActiveNetTextField(menutext::Field& out) {
+    if (networkInputMode == 11) { out = NetNickField(); return true; }
+    if (!showingNetPanel) return false;
+    if (networkInLobby && networkInputMode == 4) { out = NetChatField(); return true; }
+    if (networkInLobby && networkInputMode == 5) {
+        out = {networkUsername, sizeof(networkUsername), 31, menutext::Chars::Any};
+        return true;
+    }
+    if (!networkInLobby && networkInputMode == 8 && networkFieldEditing && networkManualFieldIndex == 0) {
+        out = NetHostField();
+        return true;
+    }
+    return false;
+}
+
 void MainMenu::MenuTextInputEvent(SDL_Event *e) {
-            // Handle virtual keyboard character input for host field (mode 8, only when actively editing)
-            if (showingNetPanel && !networkInLobby && networkInputMode == 8 && networkFieldEditing) {
-                size_t len = strlen(networkHost);
-                for (const char* p = e->text.text; *p; p++) {
-                    char c = *p;
-                    if (c == '\b') {
-                        // Android virtual keyboard sends backspace as '\b' in TEXTINPUT
-                        if (len > 0) { networkHost[--len] = '\0'; }
-                    } else if (len < 255 && ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
-                        (c >= 'A' && c <= 'Z') || c == '.' || c == '-' || c == ':')) {
-                        networkHost[len++] = c;
-                        networkHost[len] = '\0';
-                    }
-                }
-            }
-            // Handle virtual keyboard character input for nickname field (mode 11)
-            if (networkInputMode == 11) {
-                AppendUtf8Input(networkPreNick, e->text.text, 15);
-            }
-            // Handle virtual keyboard character input for chat (mode 4)
-            if (showingNetPanel && networkInLobby && networkInputMode == 4) {
-                AppendUtf8Input(networkChatInput, e->text.text);
-            }
-            // Handle virtual keyboard character input for username (mode 5)
-            if (showingNetPanel && networkInLobby && networkInputMode == 5) {
-                AppendUtf8Input(networkUsername, e->text.text, 31);
+            menutext::Field field;
+            if (ActiveNetTextField(field)) {
+                if (field.buf == networkHost) connectErrorMsg.clear();
+                menutext::Append(field, e->text.text);
             }
             // Handle virtual keyboard digit input for level selection panel
             if (showingLevelPanel && !runDelay && e->text.text) {
@@ -333,18 +335,25 @@ void MainMenu::MenuTextInputEvent(SDL_Event *e) {
 }
 
 bool MainMenu::MenuEditingKey(SDL_Event *e) {
-            // Handle backspace/delete in text fields before the repeat filter,
-            // because Android's IME may send backspace with repeat=1 on a single press.
-            if (e->key.key == SDLK_BACKSPACE || e->key.key == SDLK_DELETE) {
-                if (showingNetPanel && !networkInLobby && networkInputMode == 8 && networkFieldEditing) {
-                    size_t len = strlen(networkHost);
-                    if (len > 0) networkHost[len - 1] = '\0';
+            // The text fields' own editing keys, before the repeat filter:
+            // Android's IME may send backspace with repeat=1 on a single
+            // press, and holding it should keep erasing anyway.
+            menutext::Field field;
+            if (ActiveNetTextField(field)) {
+                if (e->key.key == SDLK_BACKSPACE || e->key.key == SDLK_DELETE) {
+                    if (field.buf == networkHost) connectErrorMsg.clear();
+                    menutext::Backspace(field);
                     return true;
                 }
-                if (showingNetPanel && !networkInLobby && networkInputMode == 11) {
-                    BackspaceUtf8(networkPreNick);
+#ifdef __WASM_PORT__
+                // Emscripten's SDL3 port never sends a space through
+                // SDL_EVENT_TEXT_INPUT (see BubbleGame::HandleInput's chat), so
+                // the free-text fields take it from the keydown.
+                if (e->key.key == SDLK_SPACE && field.chars == menutext::Chars::Any) {
+                    menutext::Append(field, " ");
                     return true;
                 }
+#endif
             }
             if(e->key.repeat) return true;
 
@@ -368,58 +377,6 @@ bool MainMenu::MenuEditingKey(SDL_Event *e) {
                     if (len > 0) networkJoinCreator[len - 1] = '\0';
                     return true;
                 }
-            } else if (showingNetPanel && networkInLobby && networkInputMode == 4) {
-                // Chat input - characters handled by SDL_EVENT_TEXT_INPUT
-                if (e->key.key == SDLK_BACKSPACE) {
-                    BackspaceUtf8(networkChatInput);
-                    return true;
-                }
-#ifdef __WASM_PORT__
-                // See the matching fix in BubbleGame::HandleInput's chattingMode
-                // block: Emscripten's SDL3 port never emits a space through
-                // SDL_EVENT_TEXT_INPUT, so it has to be appended from the keydown
-                // instead. Native builds already get a real space through TEXT_INPUT.
-                else if (e->key.key == SDLK_SPACE) {
-                    size_t len = strlen(networkChatInput);
-                    if (len + 1 < sizeof(networkChatInput)) {
-                        networkChatInput[len] = ' ';
-                        networkChatInput[len + 1] = '\0';
-                    }
-                    return true;
-                }
-#endif
-            } else if (showingNetPanel && networkInLobby && networkInputMode == 5) {
-                // Username input - characters handled by SDL_EVENT_TEXT_INPUT
-                if (e->key.key == SDLK_BACKSPACE) {
-                    BackspaceUtf8(networkUsername);
-                    return true;
-                }
-#ifdef __WASM_PORT__
-                else if (e->key.key == SDLK_SPACE) {
-                    size_t len = strlen(networkUsername);
-                    if (len + 1 < sizeof(networkUsername)) {
-                        networkUsername[len] = ' ';
-                        networkUsername[len + 1] = '\0';
-                    }
-                    return true;
-                }
-#endif
-            } else if (showingNetPanel && !networkInLobby && networkInputMode == 11) {
-                // Pre-lobby nickname input - characters handled by SDL_EVENT_TEXT_INPUT
-                if (e->key.key == SDLK_BACKSPACE) {
-                    BackspaceUtf8(networkPreNick);
-                    return true;
-                }
-#ifdef __WASM_PORT__
-                else if (e->key.key == SDLK_SPACE) {
-                    size_t len = strlen(networkPreNick);
-                    if (len < 15) {  // matches MenuTextInputEvent's cap for this field
-                        networkPreNick[len] = ' ';
-                        networkPreNick[len + 1] = '\0';
-                    }
-                    return true;
-                }
-#endif
             }
 
             // Handle backspace in level panel
@@ -459,13 +416,9 @@ bool MainMenu::MenuEditingKey(SDL_Event *e) {
                 if (networkFieldEditing) {
                     // Keyboard is open — handle field-specific input
                     if (networkManualFieldIndex == 0) {
-                        // Host field editing
+                        // Host field editing (its characters and backspace
+                        // are handled above, as for the other text fields)
                         connectErrorMsg.clear();
-                        size_t len = strlen(networkHost);
-                        if (e->key.key == SDLK_BACKSPACE || e->key.key == SDLK_DELETE) {
-                            if (len > 0) networkHost[len - 1] = '\0';
-                            return true;
-                        }
                     } else if (networkManualFieldIndex == 1) {
                         // Port field editing
                         if (e->key.key >= SDLK_0 && e->key.key <= SDLK_9) {
@@ -1633,8 +1586,8 @@ void MainMenu::SubmitLobbyChatInput(NetworkClient *netClient) {
     // Touch devices can't type into the inline chat field
     // (SDL3's Emscripten backend can't summon the soft
     // keyboard) — compose in a native browser prompt.
-    if (WasmHasTouch() && networkChatInput[0] == '\0') {
-        WasmPromptText("Chat message:", "", networkChatInput, sizeof(networkChatInput));
+    if (menutext::UsesBrowserPrompt() && networkChatInput[0] == '\0') {
+        menutext::Prompt(NetChatField(), "Chat message:", "");
     }
 #endif
 #if defined(__IOS_PORT__) || defined(__ANDROID__)
@@ -1657,9 +1610,7 @@ void MainMenu::SubmitLobbyChatInput(NetworkClient *netClient) {
     // chat with it.
     if (networkChatInput[0] == '\0') {
         networkInputMode = 4;
-        SDL_StopTextInput(SDL_GetKeyboardFocus());
-        SDL_StartTextInput(SDL_GetKeyboardFocus());
-        SetTextInputAreaLogical(const_cast<SDL_Renderer*>(renderer), {160, 152, 320, 20});
+        menutext::Open(const_cast<SDL_Renderer*>(renderer), kNetFieldArea);
         AudioMixer::Instance()->PlaySFX("menu_selected");
         return;
     }
@@ -2096,7 +2047,7 @@ void MainMenu::MenuReturnKey() {
                             }
                         }
                         networkInputMode = 0; // Back to lobby
-                        SDL_StopTextInput(SDL_GetKeyboardFocus());
+                        menutext::Close();
                         return;
                     } else if (showingNetPanel && networkInLobby && networkInputMode == 5) {
                         // Change username
@@ -2109,7 +2060,7 @@ void MainMenu::MenuReturnKey() {
                             networkUsername[0] = '\0';
                         }
                         networkInputMode = 0; // Back to lobby
-                        SDL_StopTextInput(SDL_GetKeyboardFocus());
+                        menutext::Close();
                         return;
                     } else if (showingNetPanel && networkInLobby && networkInputMode == 4) {
                         // Send chat message (routes slash commands through SubmitLobbyChatInput)
@@ -2117,7 +2068,7 @@ void MainMenu::MenuReturnKey() {
                             SubmitLobbyChatInput(NetworkClient::Instance());
                         }
                         networkInputMode = 0; // Back to lobby
-                        SDL_StopTextInput(SDL_GetKeyboardFocus());
+                        menutext::Close();
                         return;
                     } else if (showingNetPanel && networkInLobby && networkInputMode == 3) {
                         // Join game with entered creator name
@@ -2133,7 +2084,7 @@ void MainMenu::MenuReturnKey() {
                         // Confirm pre-lobby nickname
                         if (networkNameThenConnect && networkPreNick[0] == '\0') return;
                         networkInputMode = networkPreNickReturnMode;
-                        SDL_StopTextInput(SDL_GetKeyboardFocus());
+                        menutext::Close();
                         AudioMixer::Instance()->PlaySFX("menu_selected");
                         SavePreNick();
                         if (networkNameThenConnect) {
@@ -2148,7 +2099,7 @@ void MainMenu::MenuReturnKey() {
                         if (networkFieldEditing) {
                             // ENTER while keyboard open → close keyboard
                             networkFieldEditing = false;
-                            SDL_StopTextInput(SDL_GetKeyboardFocus());
+                            menutext::Close();
                             AudioMixer::Instance()->PlaySFX("menu_selected");
                             return;
                         } else if (networkManualFieldIndex == 2) {
@@ -2158,25 +2109,17 @@ void MainMenu::MenuReturnKey() {
 #ifdef __WASM_PORT__
                             // Touch devices get a native browser prompt instead of the
                             // in-canvas editor (no soft keyboard in SDL3 Emscripten).
-                            if (WasmHasTouch()) {
+                            if (menutext::UsesBrowserPrompt()) {
                                 if (networkManualFieldIndex == 0) {
-                                    char hostBuf[256];
-                                    if (WasmPromptText("Server address:", networkHost, hostBuf, sizeof(hostBuf))) {
-                                        // Same charset filter as the keyboard path
-                                        size_t len = 0;
-                                        for (const char* p = hostBuf; *p && len < sizeof(networkHost) - 1; p++) {
-                                            char c = *p;
-                                            if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
-                                                (c >= 'A' && c <= 'Z') || c == '.' || c == '-' || c == ':')
-                                                networkHost[len++] = c;
-                                        }
-                                        networkHost[len] = '\0';
+                                    char cur[sizeof(networkHost)];
+                                    snprintf(cur, sizeof(cur), "%s", networkHost);
+                                    if (menutext::Prompt(NetHostField(), "Server address:", cur))
                                         connectErrorMsg.clear();
-                                    }
                                 } else {
-                                    char cur[16], portBuf[16];
+                                    char cur[16], portBuf[8];
                                     snprintf(cur, sizeof(cur), "%d", networkPort);
-                                    if (WasmPromptText("Server port:", cur, portBuf, sizeof(portBuf))) {
+                                    if (menutext::Prompt({portBuf, sizeof(portBuf), 5, menutext::Chars::Digits},
+                                                         "Server port:", cur)) {
                                         int p = SDL_atoi(portBuf);
                                         if (p > 0 && p <= 65535) networkPort = p;
                                     }
@@ -2187,9 +2130,7 @@ void MainMenu::MenuReturnKey() {
 #endif
                             // ENTER on host/port field → open keyboard
                             networkFieldEditing = true;
-                            SDL_StopTextInput(SDL_GetKeyboardFocus());
-                            SDL_StartTextInput(SDL_GetKeyboardFocus());
-                            SetTextInputAreaLogical(const_cast<SDL_Renderer*>(renderer), {160, 152, 320, 20});
+                            menutext::Open(const_cast<SDL_Renderer*>(renderer), kNetFieldArea);
                             AudioMixer::Instance()->PlaySFX("menu_selected");
                             return;
                         }
@@ -2233,13 +2174,11 @@ void MainMenu::MenuReturnKey() {
                             if (serverIdx >= (int)discoveredServers.size()) {
                                 // "Set Name" selected (the only row left past the servers)
 #ifdef __WASM_PORT__
-                                if (WasmHasTouch()) {
-                                    // Native prompt on touch devices (no soft keyboard in SDL3 Emscripten)
-                                    char nick[32];
-                                    if (WasmPromptText("Enter nickname (max 15 chars):", networkPreNick, nick, sizeof(nick))) {
-                                        snprintf(networkPreNick, sizeof(networkPreNick), "%.15s", nick);
+                                if (menutext::UsesBrowserPrompt()) {
+                                    char cur[sizeof(networkPreNick)];
+                                    snprintf(cur, sizeof(cur), "%s", networkPreNick);
+                                    if (menutext::Prompt(NetNickField(), "Enter nickname (max 15 chars):", cur))
                                         SavePreNick();
-                                    }
                                     AudioMixer::Instance()->PlaySFX("menu_selected");
                                     return;
                                 }
@@ -2247,9 +2186,7 @@ void MainMenu::MenuReturnKey() {
                                 networkPreNick[0] = '\0';
                                 networkPreNickReturnMode = 7;
                                 networkInputMode = 11;
-                                SDL_StopTextInput(SDL_GetKeyboardFocus());
-                                SDL_StartTextInput(SDL_GetKeyboardFocus());
-                                SetTextInputAreaLogical(const_cast<SDL_Renderer*>(renderer), {160, 152, 320, 20});
+                                menutext::Open(const_cast<SDL_Renderer*>(renderer), kNetFieldArea);
                                 AudioMixer::Instance()->PlaySFX("menu_selected");
                                 return;
                             }
@@ -2263,7 +2200,7 @@ void MainMenu::MenuReturnKey() {
                                 networkInputMode = 8;
                                 networkFieldEditing = false;
                                 networkManualFieldIndex = 0;
-                                SDL_StopTextInput(SDL_GetKeyboardFocus());
+                                menutext::Close();
                                 return;
                             }
                             // Checked before the Set-name branch below, which is
@@ -2283,13 +2220,11 @@ void MainMenu::MenuReturnKey() {
                             if (serverIdx >= (int)publicServers.size()) {
                                 // "Set Name" selected (the only row left past the servers)
 #ifdef __WASM_PORT__
-                                if (WasmHasTouch()) {
-                                    // Native prompt on touch devices (no soft keyboard in SDL3 Emscripten)
-                                    char nick[32];
-                                    if (WasmPromptText("Enter nickname (max 15 chars):", networkPreNick, nick, sizeof(nick))) {
-                                        snprintf(networkPreNick, sizeof(networkPreNick), "%.15s", nick);
+                                if (menutext::UsesBrowserPrompt()) {
+                                    char cur[sizeof(networkPreNick)];
+                                    snprintf(cur, sizeof(cur), "%s", networkPreNick);
+                                    if (menutext::Prompt(NetNickField(), "Enter nickname (max 15 chars):", cur))
                                         SavePreNick();
-                                    }
                                     AudioMixer::Instance()->PlaySFX("menu_selected");
                                     return;
                                 }
@@ -2297,9 +2232,7 @@ void MainMenu::MenuReturnKey() {
                                 networkPreNick[0] = '\0';
                                 networkPreNickReturnMode = 10;
                                 networkInputMode = 11;
-                                SDL_StopTextInput(SDL_GetKeyboardFocus());
-                                SDL_StartTextInput(SDL_GetKeyboardFocus());
-                                SetTextInputAreaLogical(const_cast<SDL_Renderer*>(renderer), {160, 152, 320, 20});
+                                menutext::Open(const_cast<SDL_Renderer*>(renderer), kNetFieldArea);
                                 AudioMixer::Instance()->PlaySFX("menu_selected");
                                 return;
                             }
@@ -2316,14 +2249,14 @@ void MainMenu::MenuReturnKey() {
                             const char* envUser = getenv("USER");
                             if (envUser) snprintf(networkPreNick, sizeof(networkPreNick), "%.10s", envUser);
 #ifdef __WASM_PORT__
-                            if (WasmHasTouch()) {
-                                char nick[32];
-                                if (!WasmPromptText("Choose a name for online play (max 10 chars):",
-                                                    networkPreNick, nick, sizeof(nick)) || nick[0] == '\0') {
+                            if (menutext::UsesBrowserPrompt()) {
+                                char cur[sizeof(networkPreNick)];
+                                snprintf(cur, sizeof(cur), "%s", networkPreNick);
+                                if (!menutext::Prompt(NetNickField(), "Choose a name for online play (max 10 chars):", cur) ||
+                                    networkPreNick[0] == '\0') {
                                     networkPreNick[0] = '\0';
                                     return;
                                 }
-                                snprintf(networkPreNick, sizeof(networkPreNick), "%.15s", nick);
                                 SavePreNick();
                             } else
 #endif
@@ -2331,9 +2264,7 @@ void MainMenu::MenuReturnKey() {
                                 networkPreNickReturnMode = networkInputMode;
                                 networkNameThenConnect = true;
                                 networkInputMode = 11;
-                                SDL_StopTextInput(SDL_GetKeyboardFocus());
-                                SDL_StartTextInput(SDL_GetKeyboardFocus());
-                                SetTextInputAreaLogical(const_cast<SDL_Renderer*>(renderer), {160, 152, 320, 20});
+                                menutext::Open(const_cast<SDL_Renderer*>(renderer), kNetFieldArea);
                                 AudioMixer::Instance()->PlaySFX("menu_selected");
                                 return;
                             }
@@ -2439,13 +2370,13 @@ void MainMenu::MenuEscapeKey() {
                             // Cancel pre-lobby nickname editing
                             networkInputMode = networkPreNickReturnMode;
                             networkNameThenConnect = false;
-                            SDL_StopTextInput(SDL_GetKeyboardFocus());
+                            menutext::Close();
                             return;
                         } else if (networkInputMode == 8 || networkInputMode == 9) {
                             if (networkFieldEditing) {
                                 // ESC while keyboard is open: close keyboard, stay on form
                                 networkFieldEditing = false;
-                                SDL_StopTextInput(SDL_GetKeyboardFocus());
+                                menutext::Close();
                             } else {
                                 // ESC with no keyboard: back to public server list
                                 networkInputMode = 10;
@@ -2469,13 +2400,13 @@ void MainMenu::MenuEscapeKey() {
                             // Cancel username input
                             networkInputMode = 0;
                             networkUsername[0] = '\0';
-                            SDL_StopTextInput(SDL_GetKeyboardFocus());
+                            menutext::Close();
                             return;
                         } else if (networkInputMode == 4) {
                             // Cancel chat input
                             networkInputMode = 0;
                             networkChatInput[0] = '\0';
-                            SDL_StopTextInput(SDL_GetKeyboardFocus());
+                            menutext::Close();
                             return;
                         } else if (networkInputMode == 3) {
                             // Cancel join input
@@ -2525,7 +2456,7 @@ void MainMenu::MenuEscapeKey() {
                     if (showingLevelPanel) {
                         AudioMixer::Instance()->PlaySFX("cancel");
                         showingLevelPanel = false;
-                        SDL_StopTextInput(SDL_GetKeyboardFocus());
+                        menutext::Close();
                         runDelay = false;
                         return;
                     }

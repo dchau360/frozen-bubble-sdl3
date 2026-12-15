@@ -245,6 +245,13 @@ private:
 
     // HandleInput decomposition (mainmenu_input.cpp)
     void MenuTextInputEvent(SDL_Event *e);
+    // The net panel's text fields (menutextinput.h) and the one being typed
+    // into, if any. kNetFieldArea is where their editor is drawn.
+    menutext::Field NetChatField();
+    menutext::Field NetNickField();
+    menutext::Field NetHostField();
+    bool ActiveNetTextField(menutext::Field& out);
+    static constexpr SDL_Rect kNetFieldArea = {160, 152, 320, 20};
     bool MenuEditingKey(SDL_Event *e);
     bool KeysPanelKey(SDL_Event *e);
     bool HelpPanelKey(SDL_Event *e);
