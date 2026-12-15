@@ -1952,6 +1952,7 @@ int main() {
     }
 
     // Other solo modes (random levels here) keep the plain retry: no prompt.
+    // Random levels are an endless streak, so a death starts it again at 1.
     {
         BubbleGame game(renderer);
         BubbleGameTestAccess::reset(game, 1, false, false);
@@ -1961,7 +1962,7 @@ int main() {
         BubbleGameTestAccess::capturePostRoundTransition(game);
         BubbleGameTestAccess::pressContinue(game);
         CHECK(!BubbleGameTestAccess::continuePrompt(game));
-        CHECK(BubbleGameTestAccess::reloadLevel(game) == 3);
+        CHECK(BubbleGameTestAccess::reloadLevel(game) == 1);
     }
 
     // ---- Race mode ------------------------------------------------------

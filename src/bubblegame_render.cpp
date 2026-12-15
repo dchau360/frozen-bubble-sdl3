@@ -516,7 +516,7 @@ void BubbleGame::DrawGameMenu(SDL_Renderer* rend) {
         card.title = "MENU";
         // A 1-player run's standing, as the PAUSED card shows it.
         if (ShowsShotCount()) {
-            card.stats[0] = {"LEVEL", currentSettings.randomLevels ? "RANDOM" : std::to_string(curLevel)};
+            card.stats[0] = {"LEVEL", (currentSettings.randomLevels ? "RANDOM " : "") + std::to_string(curLevel)};
             card.stats[1] = {"SCORE", modernui::FormatNumber(bubbleArrays[0].score)};
             card.stats[2] = {"SHOTS", modernui::FormatNumber(runShots)};
             card.statCount = 3;
@@ -576,7 +576,8 @@ void BubbleGame::DrawModernHud(SDL_Renderer *rend, BubbleArray &bArray) {
         hudShownScore += std::max(1, (bArray.score - hudShownScore) / 6);
 
     const Uint64 elapsed = RunClockMs();
-    const std::string level = currentSettings.randomLevels ? "RANDOM" : std::to_string(curLevel);
+    // Random levels count up as a streak (curLevel), back to 1 at a death.
+    const std::string level = std::to_string(curLevel);
     modernui::DrawHud(rend, modernFonts, level, hudShownScore, runShots, elapsed);
 }
 
@@ -586,11 +587,11 @@ void BubbleGame::DrawModernResultCard(SDL_Renderer *rend, BubbleArray &bArray) {
     const float appear = (float)(now - modernCardStartMs) / 380.0f;
 
     modernui::Card card;
-    const std::string level = currentSettings.randomLevels ? "RANDOM" : std::to_string(curLevel);
+    const std::string level = (currentSettings.randomLevels ? "RANDOM " : "") + std::to_string(curLevel);
     if (gameWon) {
         // The level's own time and what it earned; the run's clock stays in
         // the HUD above.
-        card.title = currentSettings.randomLevels ? "LEVEL CLEARED" : "LEVEL " + level + " CLEARED";
+        card.title = (currentSettings.randomLevels ? "RANDOM " : "LEVEL ") + std::to_string(curLevel) + " CLEARED";
         card.stats[0] = {"TIME", std::to_string(levelClearMs / 1000) + "s"};
         card.stats[1] = {"TIME BONUS", "+" + modernui::FormatNumber(levelTimeBonus)};
         card.stats[2] = {"SCORE", modernui::FormatNumber(levelPoints)};
@@ -2469,7 +2470,7 @@ void BubbleGame::RenderPaused() {
         modernui::Card card;
         card.title = "PAUSED";
         card.art = pausePenguin[pauseFrame];
-        card.stats[0] = {"LEVEL", currentSettings.randomLevels ? "RANDOM" : std::to_string(curLevel)};
+        card.stats[0] = {"LEVEL", (currentSettings.randomLevels ? "RANDOM " : "") + std::to_string(curLevel)};
         card.stats[1] = {"SCORE", modernui::FormatNumber(bubbleArrays[0].score)};
         card.stats[2] = {"SHOTS", modernui::FormatNumber(runShots)};
         card.statCount = 3;

@@ -839,6 +839,8 @@ void BubbleGame::HandleInput(SDL_Event *e) {
                             // A plain retry is a continue too: the run stops
                             // counting for the highscore tables.
                             runUsedContinue = true;
+                            // A death ends a random-levels streak: back to 1.
+                            if (currentSettings.randomLevels) curLevel = 1;
                             ReloadGame(curLevel);
                         }
                     }

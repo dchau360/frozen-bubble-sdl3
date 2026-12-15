@@ -30,7 +30,9 @@ a level that keeps beating you without replaying the ones before it.
 ### Random levels
 
 An endless series of freshly generated boards. There is no last level, so the
-only question is how far you get. It is the best way to learn to read a new
+only question is how far you get: the level count and your score run on from
+board to board until you lose one, which starts the streak again at 1. It is
+the best way to learn to read a new
 layout quickly, since you never see the same board twice.
 
 ### Multiplayer training

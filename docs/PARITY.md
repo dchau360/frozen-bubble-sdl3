@@ -197,7 +197,6 @@ Not differences, so not numbered.
 | Feature | Status |
 |---|---|
 | 100 single-player levels | ✅ |
-| Level editor | ✅ |
 | Chain reaction system (cascading pops) | ✅ |
 | Malus (attack bubble) system | ✅ |
 | 2–5 player network multiplayer layouts | ✅ |
@@ -231,6 +230,7 @@ Not differences, so not numbered.
 | | |
 |---|---|
 | **Local multiplayer above 5 players** | `LocalMultiplayerSettings` clamps the count to 2–5, the last hand-authored board layout. Use a network room above that |
+| **Level editor** | The original's editor for building and saving level sets is not ported: `FrozenBubble::LevelEditor` is a placeholder state that nothing opens, and the title screen has no button for it. Every level played is one of the 100 shipped ones or a random one |
 | **Intel macOS** | Releases are Apple Silicon only; Intel Macs can build from source or play in the browser |
 | **iOS download** | The build is unsigned, so it is not distributed; play in the browser instead |
 | **Hosting a LAN game on Android, iOS, Windows or the browser** | Hosting starts `fb-server` as a separate process, which those platforms can't do. Joining works everywhere |

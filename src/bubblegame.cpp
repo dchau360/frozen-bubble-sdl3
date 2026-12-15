@@ -1530,9 +1530,10 @@ void BubbleGame::ReloadGame(int level) {
     // independent tally (mp_train in particular: the original Perl always
     // resets its score to 0 every round, being a short training drill
     // rather than campaign progress -- see new_game()'s mp_train branch).
+    // Solo random levels keep it too: they are an endless streak, the score
+    // and the level count (curLevel) running on until a death.
     bool isDefaultClassic = !currentSettings.networkGame &&
                              currentSettings.playerCount == 1 &&
-                             !currentSettings.randomLevels &&
                              !currentSettings.mpTraining;
     for (int i = 0; i < currentSettings.playerCount; i++) {
         bubbleArrays[i].malusQueue.clear();
