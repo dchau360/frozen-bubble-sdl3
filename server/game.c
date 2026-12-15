@@ -285,14 +285,14 @@ static void sanitize_report_field(const char* in, char* out, size_t outsz)
 static char fl_line_unrecognized[] = "MISSING_FB_PROTOCOL_TAG";
 static char fl_proto_mismatch[] = "INCOMPATIBLE_PROTOCOL";
 
-char* nick[256];
-char* geoloc[256];
-char* IP[256];
-int remote_proto_minor[256];
-int admin_authorized[256];
+char* nick[FB_MAX_FDS];
+char* geoloc[FB_MAX_FDS];
+char* IP[FB_MAX_FDS];
+int remote_proto_minor[FB_MAX_FDS];
+int admin_authorized[FB_MAX_FDS];
 // Set by the BOT command; cleared and counted back down in conn_terminated
 // (net.c), the same place nick[]/geoloc[]/IP[] are torn down for this fd.
-int is_bot[256];
+int is_bot[FB_MAX_FDS];
 int bots_connected = 0;
 
 /* Which OS the client runs on (PLATFORM command) and which device its player
@@ -303,15 +303,15 @@ int bots_connected = 0;
  * Discord channel. Cleared alongside nick[]/geoloc[]/IP[] in conn_terminated
  * (net.c). 0 means "never reported", which every consumer renders as nothing
  * at all rather than guessing. */
-char platform_tag[256];
-char input_tag[256];
-char country_tag[256][3];
+char platform_tag[FB_MAX_FDS];
+char input_tag[FB_MAX_FDS];
+char country_tag[FB_MAX_FDS][3];
 
 /* Set when a connection's first NICK arrives while its AUTH challenge is still
  * outstanding (the client sends AUTH, PLATFORM and NICK back to back), so the
  * Discord join alert waits for AUTHSIG and can carry the account's weekly
  * line. Cleared in conn_terminated (net.c). */
-int join_alert_deferred[256];
+int join_alert_deferred[FB_MAX_FDS];
 
 /* A player's name as the Discord posts show it: "bob#7f3a" when fd has
  * signed in to an account (the same tag the weekly lists use), bare "bob"

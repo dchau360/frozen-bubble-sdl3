@@ -11,6 +11,7 @@
  * GNU General Public License for more details.
  ******************************************************************************/
 
+#include "fdlimit.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -26,7 +27,7 @@ typedef struct {
         char id[ACCOUNT_ID_HEX_LEN + 1];
 } AccountState;
 
-static AccountState state[256];
+static AccountState state[FB_MAX_FDS];
 
 static int unhex(const char* s, uint8_t* out, size_t n)
 {
@@ -67,7 +68,7 @@ static int random_bytes(uint8_t* out, size_t n)
 
 void account_reset(int fd)
 {
-        if (fd < 0 || fd >= 256) return;
+        if (fd < 0 || fd >= FB_MAX_FDS) return;
         crypto_wipe(&state[fd], sizeof(state[fd]));
 }
 
@@ -75,7 +76,7 @@ int account_begin(int fd, const char* pubkey_hex, char* reply, size_t replysz)
 {
         AccountState* st;
         char nonce_hex[65];
-        if (fd < 0 || fd >= 256) return 0;
+        if (fd < 0 || fd >= FB_MAX_FDS) return 0;
         st = &state[fd];
         if (st->id[0]) {
                 snprintf(reply, replysz, "ALREADY_AUTHENTICATED");
@@ -104,7 +105,7 @@ int account_finish(int fd, const char* sig_hex)
         char msg[sizeof(ACCOUNT_SIGNED_PREFIX) + 64];
         char nonce_hex[65];
         int ok;
-        if (fd < 0 || fd >= 256) return 0;
+        if (fd < 0 || fd >= FB_MAX_FDS) return 0;
         st = &state[fd];
         if (!st->pending) return 0;
         st->pending = 0;
@@ -127,16 +128,16 @@ int account_finish(int fd, const char* sig_hex)
 
 void account_set_id(int fd, const char* id)
 {
-        if (fd < 0 || fd >= 256 || !id || strlen(id) != ACCOUNT_ID_HEX_LEN) return;
+        if (fd < 0 || fd >= FB_MAX_FDS || !id || strlen(id) != ACCOUNT_ID_HEX_LEN) return;
         memcpy(state[fd].id, id, ACCOUNT_ID_HEX_LEN + 1);
 }
 
 const char* account_id(int fd)
 {
-        return (fd >= 0 && fd < 256) ? state[fd].id : "";
+        return (fd >= 0 && fd < FB_MAX_FDS) ? state[fd].id : "";
 }
 
 int account_pending(int fd)
 {
-        return fd >= 0 && fd < 256 && state[fd].pending;
+        return fd >= 0 && fd < FB_MAX_FDS && state[fd].pending;
 }

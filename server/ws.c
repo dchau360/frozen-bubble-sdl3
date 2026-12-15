@@ -7,6 +7,7 @@
  * 6455 WebSocket handshake.  Thereafter send/recv are wrapped transparently.
  */
 
+#include "fdlimit.h"
 #include "ws.h"
 #include "net.h"
 #include "win32_compat.h"
@@ -25,21 +26,22 @@
 #include <ctype.h>
 #include <strings.h>
 #include <sys/socket.h>
+#include <poll.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
 /* ── Per-connection WebSocket flag ───────────────────────────────────────── */
 
-static int is_ws[256];
+static int is_ws[FB_MAX_FDS];
 
 /* The visitor's own address, as the reverse proxy reported it in
  * X-Forwarded-For, for a WebSocket connection that came in through a proxy we
  * trust; empty otherwise. */
-static char forwarded_ip[256][46];
+static char forwarded_ip[FB_MAX_FDS][46];
 
-int ws_is_websocket(int fd) { return (fd >= 0 && fd < 256) ? is_ws[fd] : 0; }
-void ws_reset(int fd)       { if (fd >= 0 && fd < 256) { is_ws[fd] = 0; forwarded_ip[fd][0] = '\0'; } }
-const char* ws_forwarded_ip(int fd) { return (fd >= 0 && fd < 256) ? forwarded_ip[fd] : ""; }
+int ws_is_websocket(int fd) { return (fd >= 0 && fd < FB_MAX_FDS) ? is_ws[fd] : 0; }
+void ws_reset(int fd)       { if (fd >= 0 && fd < FB_MAX_FDS) { is_ws[fd] = 0; forwarded_ip[fd][0] = '\0'; } }
+const char* ws_forwarded_ip(int fd) { return (fd >= 0 && fd < FB_MAX_FDS) ? forwarded_ip[fd] : ""; }
 
 /* Whether the TCP peer is on this machine or a private network -- nginx in the
  * compose stack, which reaches fb-server over docker's bridge. Only then is
@@ -176,12 +178,11 @@ int ws_detect_and_upgrade(int fd)
      * clients, which send the HTTP upgrade request immediately on connect.
      * 50 ms is intentionally short so the server greeting reaches native
      * clients well within their SERVER_READY receive window. */
-    fd_set rfds;
-    struct timeval tv;
-    FD_ZERO(&rfds);
-    FD_SET(fd, &rfds);
-    tv.tv_sec = 0; tv.tv_usec = 50000;
-    if (select(fd+1, &rfds, NULL, NULL, &tv) <= 0)
+    struct pollfd pfd;
+    pfd.fd = fd;
+    pfd.events = POLLIN;
+    pfd.revents = 0;
+    if (poll(&pfd, 1, 50) <= 0)
         return 0;   /* timeout — plain TCP client */
 
     /* Peek at first 4 bytes without consuming them */

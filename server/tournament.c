@@ -1,4 +1,5 @@
 /* Bounded, in-memory tournament coordinator. No gameplay scores live in rooms. */
+#include "fdlimit.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -50,8 +51,8 @@ struct tournament {
     char options[700];
 };
 static struct tournament tournaments[TOUR_LIMIT];
-static int next_tid = 1, watched[256], connected[256], command_count[256];
-static int64_t clock_now, rate_window[256];
+static int next_tid = 1, watched[FB_MAX_FDS], connected[FB_MAX_FDS], command_count[FB_MAX_FDS];
+static int64_t clock_now, rate_window[FB_MAX_FDS];
 
 static void push(int fd, char *line) { send_line_log_push_binary(fd, line, line); }
 static void reply(int fd, const char *error) { send_line_log(fd, (char *)error, "TOUR"); }
@@ -101,7 +102,7 @@ static void snapshot(struct tournament *t, int fd) {
 }
 static void broadcast(struct tournament *t) {
     ++t->revision;
-    for (int fd = 0; fd < 256; ++fd)
+    for (int fd = 0; fd < FB_MAX_FDS; ++fd)
         if (connected[fd] && (watched[fd] == t->id || self(t, fd))) snapshot(t, fd);
 }
 static int terminal(struct match *m) { return m->state >= MATCH_COMPLETE; }
@@ -232,7 +233,7 @@ void tournament_tick(int64_t now) {
         struct tournament *t = &tournaments[i];
         if (!t->id) continue;
         if (t->state >= COMPLETE && now >= t->expires) {
-            for (int fd = 0; fd < 256; ++fd) if (watched[fd] == t->id) watched[fd] = 0;
+            for (int fd = 0; fd < FB_MAX_FDS; ++fd) if (watched[fd] == t->id) watched[fd] = 0;
             memset(t, 0, sizeof(*t));
             continue;
         }
