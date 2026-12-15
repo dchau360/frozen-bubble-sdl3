@@ -704,32 +704,16 @@ static void DrawAimGuide(SDL_Renderer* rend, const BubbleArray& bArray, bool isM
     float px = (float)bArray.curLaunchRct.x;
     float py = (float)bArray.curLaunchRct.y;
     float angle = bArray.shooterSprite.angle;
-    // Scale the simulated step by deltaScale, exactly as SingleBubble::UpdatePosition()
-    // does for the real bubble. deltaScale folds in the frame-rate normalization and
-    // the user's speed-multiplier setting, so without it the guide's per-step distance
-    // only matches the real shot's per-frame movement by coincidence at one particular
-    // speed setting on a perfectly steady frame - at any other speed, or under frame
-    // pacing variance, the guide's wall-bounce and grid-collision checks run at a
-    // different granularity than actual gameplay and can predict the wrong landing cell.
-    //
-    // Smoothed rather than the raw per-frame value: unlike the real bubble, this
-    // whole preview path is re-simulated from scratch every frame, so the exact
-    // 16ms/17ms alternation SDL_GetTicks() produces at a steady 60fps (see
-    // SmoothTowards) would otherwise visibly shimmer the dotted line every frame
-    // even while the aim itself is perfectly still (found live: "the autoaim
-    // display is gittery"). One shared smoothed value per real frame, not per
-    // board: multiple players' own aim guides all read the same instantaneous
-    // deltaScale in a single frame, and re-smoothing an unchanged raw value would
-    // just re-apply the same delta harmlessly, but skipping repeats keeps the
-    // smoothing's own time constant meaning "per frame" regardless of player count.
-    static float smoothedDs = 1.0f;
-    static float lastRawDs = -1.0f;
-    const float rawDs = deltaScale;
-    if (rawDs != lastRawDs) {
-        lastRawDs = rawDs;
-        smoothedDs = SmoothTowards(smoothedDs, rawDs);
-    }
-    const float ds = smoothedDs;
+    // The preview is re-simulated from scratch every frame, so it must be a pure
+    // function of the aim angle and the board. It used to scale each step by the
+    // (smoothed) frame deltaScale, which made the dots' spacing and the bank
+    // points drift with frame timing and speed setting: the line crawled and
+    // shimmered even with the aim perfectly still ("the dotted line is so
+    // jittery"). A fixed unit step gives the same path every frame; the real
+    // bubble's flight is the same geometry, only sampled at a different
+    // granularity.
+    (void)deltaScale;
+    const float ds = 1.0f;
     const int substeps = LaunchSubstepCount(BUBBLE_SIZE, ds);
     const float subscale = ds / static_cast<float>(substeps);
     float dx = speed * cosf(angle) * subscale;
@@ -779,8 +763,8 @@ static void DrawAimGuide(SDL_Renderer* rend, const BubbleArray& bArray, bool isM
         if (step % (8 * substeps) == 0) {
             int alpha = 200 - step / (2 * substeps);
             if (alpha < 30) alpha = 30;
-            SDL_Rect rim = {(int)px + BUBBLE_SIZE / 2 - 4,
-                            (int)py + BUBBLE_SIZE / 2 - 4, 8, 8};
+            SDL_Rect rim = {(int)lroundf(px) + BUBBLE_SIZE / 2 - 4,
+                            (int)lroundf(py) + BUBBLE_SIZE / 2 - 4, 8, 8};
             SDL_SetRenderDrawColor(rend, 24, 20, 38, (Uint8)alpha);
             { SDL_FRect fr = ToFRect(rim); SDL_RenderFillRect(rend, &fr); }
 
@@ -790,19 +774,28 @@ static void DrawAimGuide(SDL_Renderer* rend, const BubbleArray& bArray, bool isM
         }
     }
 
-    // Draw a subtle landing ghost ring where the shot stops.
+    // Landing ghost: a clearly visible disc + double ring where the shot stops,
+    // with a dark outer edge so it reads on light and dark backgrounds.
     {
-        const float cx = px + BUBBLE_SIZE * 0.5f;
-        const float cy = py + BUBBLE_SIZE * 0.5f;
-        const float r = BUBBLE_SIZE * 0.5f - 1.5f;
-        constexpr int kSegs = 20;
-        SDL_FPoint pts[kSegs + 1];
-        for (int i = 0; i <= kSegs; ++i) {
-            const float a = (2.0f * (float)PI * i) / kSegs;
-            pts[i] = {cx + cosf(a) * r, cy + sinf(a) * r};
-        }
-        SDL_SetRenderDrawColor(rend, 255, 211, 66, 175);
-        SDL_RenderLines(rend, pts, kSegs + 1);
+        const float cx = std::round(px + BUBBLE_SIZE * 0.5f);
+        const float cy = std::round(py + BUBBLE_SIZE * 0.5f);
+        const float r = BUBBLE_SIZE * 0.5f - 1.0f;
+        constexpr int kSegs = 28;
+        auto ring = [&](float rad, Uint8 cr, Uint8 cg, Uint8 cb, Uint8 ca) {
+            SDL_FPoint pts[kSegs + 1];
+            for (int i = 0; i <= kSegs; ++i) {
+                const float a = (2.0f * (float)PI * i) / kSegs;
+                pts[i] = {cx + cosf(a) * rad, cy + sinf(a) * rad};
+            }
+            SDL_SetRenderDrawColor(rend, cr, cg, cb, ca);
+            SDL_RenderLines(rend, pts, kSegs + 1);
+        };
+        // Soft fill: concentric rings stand in for a disc without needing geometry.
+        for (float rad = 1.0f; rad < r; rad += 1.0f)
+            ring(rad, 255, 211, 66, 70);
+        ring(r + 1.0f, 24, 20, 38, 230);
+        ring(r, 255, 224, 110, 255);
+        ring(r - 1.0f, 255, 211, 66, 255);
     }
 
     SDL_SetRenderDrawBlendMode(rend, SDL_BLENDMODE_NONE);

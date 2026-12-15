@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.4.168
+
+- **Steadier, clearer aim guide.** The dotted aim line no longer shimmers or crawls while you hold still; it only moves when your aim does. The landing ghost where the shot will stop is now a bright, outlined ring that stands out on any background.
+
 ## v2.4.167
 
 - **Level 100 is playable again (1-player).** Clearing level 99 used to end the campaign instead of moving on to level 100, and continuing after a loss on level 100 exited to the title screen. Now all 100 levels can be played and retried.
