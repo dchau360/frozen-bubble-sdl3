@@ -387,6 +387,9 @@ private:
     bool showingOptPanel = false, awaitKp = false, runDelay = false;
     int delayTime;
     SDL_Keycode lastOptInput = SDLK_UNKNOWN;
+    // Which of the chain-reaction prompt's Yes/No buttons has keyboard focus:
+    // LEFT/RIGHT/TAB move it, ENTER/SPACE (a pad's A) answer with it.
+    bool optFocusYes = true;
     SDL_Texture *voidPanelBG;
     void OptPanelRender();
     // On-screen Yes/No buttons for this "Enable chain reaction?" prompt (and
@@ -402,7 +405,7 @@ private:
     // label, same treatment as KeysPanelRender's stats-upload confirm
     // buttons. Factored out since OptPanelRender and NetSetupPanelRender are
     // otherwise byte-for-byte duplicates of this one popup.
-    void DrawYesNoButtons(SDL_Renderer* rend, const SDL_Rect& yes, const SDL_Rect& no);
+    void DrawYesNoButtons(SDL_Renderer* rend, const SDL_Rect& yes, const SDL_Rect& no, bool focusYes = true);
 
     // Pick start level panel
     bool showingLevelPanel = false;

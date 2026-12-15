@@ -764,7 +764,7 @@ public:
     // local player's controls stop. RESTART LEVEL, START OVER and LEAVE ask
     // first, Cancel focused. ESC still quits straight away, as it always has.
     static constexpr SDL_Rect kMenuBtnRect = {8, 8, 32, 32};
-    enum class GameMenuItem { Resume, RestartLevel, StartOver, Sound, Music, Controls, Quit };
+    enum class GameMenuItem { Resume, RestartLevel, StartOver, Sound, Music, ColorBlind, Controls, Quit };
     enum class GameMenuPage { Main, Confirm, Controls };
     std::vector<GameMenuItem> GameMenuItems() const;
     bool ShowsMenuButton() const;

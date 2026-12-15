@@ -46,6 +46,7 @@ void MainMenu::ContinueSoloStart(int mode) {
         case 6:  // mp_training: ask chain reaction then start
             showingSPPanel = false;
             showingOptPanel = awaitKp = true;
+            optFocusYes = true;
             panelText.UpdateText(const_cast<SDL_Renderer*>(renderer),
                 "Multiplayer training\n\n\nEnable chain reaction?\n\n\nY or N?:          \n", 0);
             panelText.UpdatePosition({(640/2) - (panelText.Coords()->w / 2), (480/2) - 120});

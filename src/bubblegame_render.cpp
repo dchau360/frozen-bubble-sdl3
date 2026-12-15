@@ -529,11 +529,15 @@ void BubbleGame::DrawGameMenu(SDL_Renderer* rend) {
                 case GameMenuItem::StartOver: card.labels[i] = "START OVER"; break;
                 case GameMenuItem::Sound:
                     card.labels[i] = "SOUND";
-                    card.values[i] = gs->canPlaySFX() ? "ON" : "OFF";
+                    card.values[i] = gs->canPlaySFX() ? std::to_string(gs->sfxVolume() * 10) + "%" : "OFF";
                     break;
                 case GameMenuItem::Music:
                     card.labels[i] = "MUSIC";
-                    card.values[i] = gs->canPlayMusic() ? "ON" : "OFF";
+                    card.values[i] = gs->canPlayMusic() ? std::to_string(gs->musicVolume() * 10) + "%" : "OFF";
+                    break;
+                case GameMenuItem::ColorBlind:
+                    card.labels[i] = "COLOUR-BLIND";
+                    card.values[i] = gs->colorBlind() ? "ON" : "OFF";
                     break;
                 case GameMenuItem::Controls: card.labels[i] = "CONTROLS"; break;
                 case GameMenuItem::Quit: card.labels[i] = currentSettings.networkGame ? "LEAVE" : "QUIT"; break;

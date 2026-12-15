@@ -47,6 +47,22 @@ struct MainMenuTestAccess {
         return menu.levelInput;
     }
     static void closeLevel(MainMenu& menu) { menu.showingLevelPanel = false; }
+    // The chain-reaction "Y or N?" prompt, waiting for its answer.
+    static void chainPrompt(MainMenu& menu) {
+        menu.showingNetPanel = false;
+        menu.networkFieldEditing = false;
+        menu.showingLevelPanel = false;
+        menu.showingOptPanel = menu.awaitKp = true;
+        menu.optFocusYes = true;
+        menu.lastOptInput = SDLK_UNKNOWN;
+    }
+    static bool chainAnswered(MainMenu& menu) { return !menu.awaitKp; }
+    static SDL_Keycode chainAnswer(MainMenu& menu) { return menu.lastOptInput; }
+    static bool chainFocusYes(MainMenu& menu) { return menu.optFocusYes; }
+    static void closeChainPrompt(MainMenu& menu) {
+        menu.showingOptPanel = menu.awaitKp = false;
+        menu.lastOptInput = SDLK_UNKNOWN;
+    }
     // Draws the level panel (registering its buttons) and taps at x,y,
     // feeding back the key the tap pushes, as the event loop would.
     static void tapLevel(MainMenu& menu, float x, float y) {
@@ -367,6 +383,30 @@ int main() {
         CHECK(MainMenuTestAccess::tap(*menu, 150, 405));
         CHECK(MainMenuTestAccess::playersOpen(*menu));
         MainMenuTestAccess::closeOverlays(*menu);
+
+        // The chain-reaction prompt: LEFT/RIGHT (a pad's D-pad) move focus
+        // between Yes and No without answering, ENTER (a pad's A) answers
+        // with the focused one; Y and N still answer at once. ENTER used to
+        // answer No whatever the highlighted button said.
+        MainMenuTestAccess::chainPrompt(*menu);
+        press(*menu, SDLK_RETURN);
+        CHECK(MainMenuTestAccess::chainAnswered(*menu));
+        CHECK(MainMenuTestAccess::chainAnswer(*menu) == SDLK_Y);
+        MainMenuTestAccess::chainPrompt(*menu);
+        press(*menu, SDLK_RIGHT);
+        CHECK(!MainMenuTestAccess::chainAnswered(*menu));
+        CHECK(!MainMenuTestAccess::chainFocusYes(*menu));
+        press(*menu, SDLK_RETURN);
+        CHECK(MainMenuTestAccess::chainAnswer(*menu) == SDLK_N);
+        MainMenuTestAccess::chainPrompt(*menu);
+        press(*menu, SDLK_N);
+        CHECK(MainMenuTestAccess::chainAnswer(*menu) == SDLK_N);
+        MainMenuTestAccess::chainPrompt(*menu);
+        press(*menu, SDLK_LEFT);
+        press(*menu, SDLK_LEFT);
+        press(*menu, SDLK_Y);
+        CHECK(MainMenuTestAccess::chainAnswer(*menu) == SDLK_Y);
+        MainMenuTestAccess::closeChainPrompt(*menu);
 
         // The lobby dock also supports Backspace outside its expanded editor.
         char* dock = MainMenuTestAccess::edit(*menu, 0);

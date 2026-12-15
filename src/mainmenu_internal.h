@@ -48,8 +48,13 @@ enum KeyConfigRow {
     kKeyRowFireNext  = 4,
     kKeyRowResetCtrl = 5,
     kKeyRowSpeed     = 6,
+    // Sound effects and Music, each a volume (LEFT/RIGHT, OFF below 10%) and
+    // an on/off switch (ENTER); one "Sound" row used to switch both.
     kKeyRowSound     = 7,
-    kKeyRowMouse     = 8,
+    kKeyRowMusic     = 8,
+    kKeyRowMouse     = 9,
+    // The colour-blind bubble set, which only the C key in a game reached.
+    kKeyRowColorBlind = 10,
     // A highscore-upload toggle used to be row 8 here; its successor, World
     // highscores, lives in the 1-player submenu instead (see SPPanelRender/press() in mainmenu.cpp),
     // since it is about solo campaign runs, not general app settings. Rows below were renumbered down by one
@@ -67,32 +72,32 @@ enum KeyConfigRow {
 #ifndef __WASM_PORT__
     // The browser build has no fullscreen row: an SDL fullscreen flag blacks out
     // the canvas there, so the CSS shell does the scaling instead.
-    kKeyRowFullscreen = 9,
+    kKeyRowFullscreen = 11,
 # ifdef __ANDROID__
     // Ads and in-app purchases are Android-only, so these three rows exist
     // nowhere else. They replaced an [R]-to-buy hint that was unreachable in
     // practice: nothing maps a controller or a touch to R, so no phone,
     // tablet, or TV box could ever trigger it.
-    kKeyRowRemoveAdsMonth   = 10,
-    kKeyRowRemoveAdsYear    = 11,
-    kKeyRowRemoveAdsForever = 12,
+    kKeyRowRemoveAdsMonth   = 12,
+    kKeyRowRemoveAdsYear    = 13,
+    kKeyRowRemoveAdsForever = 14,
     // Opens the ad SDK's privacy options form (consent choices, and the
     // opt-out of sale/sharing US state laws require an app to offer at any
     // time). Android-only like the purchases, and skipped with them once ads
     // are removed, since no ad SDK runs then.
-    kKeyRowAdPrivacy  = 13,
-    kKeyRowHowTo      = 14,
-    kKeyRowReplays    = 15,
-    kKeyRowResetAll   = 16,
+    kKeyRowAdPrivacy  = 15,
+    kKeyRowHowTo      = 16,
+    kKeyRowReplays    = 17,
+    kKeyRowResetAll   = 18,
 # else
-    kKeyRowHowTo      = 10,
-    kKeyRowReplays    = 11,
-    kKeyRowResetAll   = 12,
+    kKeyRowHowTo      = 12,
+    kKeyRowReplays    = 13,
+    kKeyRowResetAll   = 14,
 # endif
 #else
-    kKeyRowHowTo      = 9,
-    kKeyRowReplays    = 10,
-    kKeyRowResetAll   = 11,
+    kKeyRowHowTo      = 11,
+    kKeyRowReplays    = 12,
+    kKeyRowResetAll   = 13,
 #endif
     kKeyRowLast = kKeyRowResetAll
 };

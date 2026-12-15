@@ -43,6 +43,13 @@ public:
     // asked for. paused: the game is paused, so leave it for the unpause.
     void MusicSwitched(bool on, bool paused);
     bool IsHalted() { return haltedMixer; };
+    // GameSettings' music volume changed: apply it to the playing track.
+    void MusicVolumeChanged();
+    // One step of the Sound effects / Music volume (settings panel, in-game
+    // menu): dir > 0 turns a switched-off sound back on at its old level,
+    // then raises it; dir < 0 lowers it and, below 10%, switches it off.
+    // paused as for MusicSwitched.
+    void StepVolume(bool music, int dir, bool paused);
 
 #ifdef FROZEN_BUBBLE_TEST_ACCESS
     // Test-only counters: how many SFX actually got past every early-return

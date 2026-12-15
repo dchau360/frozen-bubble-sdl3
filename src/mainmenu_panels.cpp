@@ -643,7 +643,7 @@ void MainMenu::LocalMPPanelRender() {
 }
 
 
-void MainMenu::DrawYesNoButtons(SDL_Renderer* rend, const SDL_Rect& yes, const SDL_Rect& no) {
+void MainMenu::DrawYesNoButtons(SDL_Renderer* rend, const SDL_Rect& yes, const SDL_Rect& no, bool focusYes) {
     auto drawButton = [&](const SDL_Rect& r, const char* label, bool gold) {
         SDL_SetRenderDrawBlendMode(rend, SDL_BLENDMODE_BLEND);
         menulist::SetDrawColor(rend, menulist::kDeepFill, 210);
@@ -658,8 +658,8 @@ void MainMenu::DrawYesNoButtons(SDL_Renderer* rend, const SDL_Rect& yes, const S
                                    r.y + r.h/2 - panelText.Coords()->h/2});
         { SDL_FRect fr = ToFRect(*panelText.Coords()); SDL_RenderTexture(rend, panelText.Texture(), nullptr, &fr); }
     };
-    drawButton(yes, "Yes", true);
-    drawButton(no, "No", false);
+    drawButton(yes, "Yes", focusYes);
+    drawButton(no, "No", !focusYes);
 }
 
 
@@ -671,7 +671,7 @@ void MainMenu::OptPanelRender() {
         optYesRect = optNoRect = SDL_Rect{};  // answered -- not tappable anymore
 
         char pnltxt[256];
-        snprintf(pnltxt, sizeof(pnltxt), "Random level\n\n\nEnable chain reaction?\n\n\nY or N?:        %s\n\n\n\n\nEnjoy the game!", SDL_GetKeyName(lastOptInput));
+        snprintf(pnltxt, sizeof(pnltxt), "Random level\n\n\nEnable chain reaction?\n\n\nY or N?:        %s\n\n\n\n\nEnjoy the game!", lastOptInput == SDLK_Y ? "Yes" : "No");
         panelText.UpdateText(const_cast<SDL_Renderer *>(renderer), pnltxt, 0);
         panelText.UpdatePosition({(640/2) - (panelText.Coords()->w / 2), (480/2) - 120});
 
@@ -696,7 +696,8 @@ void MainMenu::OptPanelRender() {
         SDL_Renderer* rend = const_cast<SDL_Renderer*>(renderer);
         optYesRect = {voidPanelRct.x + 30, voidPanelRct.y + voidPanelRct.h - 46, 120, 30};
         optNoRect  = {voidPanelRct.x + voidPanelRct.w - 30 - 120, voidPanelRct.y + voidPanelRct.h - 46, 120, 30};
-        DrawYesNoButtons(rend, optYesRect, optNoRect);
+        DrawYesNoButtons(rend, optYesRect, optNoRect, optFocusYes);
+        menulist::DrawFooterHint(rend, panelText, "Y / N    LEFT/RIGHT choose    ENTER confirm    ESC back");
     } else {
         optYesRect = optNoRect = SDL_Rect{};
     }
@@ -834,8 +835,13 @@ void MainMenu::KeysPanelRender() {
     char speedVal[8];
     snprintf(speedVal, sizeof(speedVal), "%.1f", gs->speedMultiplier);
     list.Row(kKeyRowSpeed, "Game speed", speedVal, true, true);
-    list.Row(kKeyRowSound, "Sound", gs->soundEnabled() ? "ON" : "OFF", gs->soundEnabled());
+    auto volume = [](bool on, int vol) {
+        return on ? std::to_string(vol * 10) + "%" : std::string("OFF");
+    };
+    list.Row(kKeyRowSound, "Sound effects", volume(gs->canPlaySFX(), gs->sfxVolume()), gs->canPlaySFX(), true);
+    list.Row(kKeyRowMusic, "Music", volume(gs->canPlayMusic(), gs->musicVolume()), gs->canPlayMusic(), true);
     list.Row(kKeyRowMouse, "Mouse / touch aim", gs->mouseEnabled ? "ON" : "OFF", gs->mouseEnabled);
+    list.Row(kKeyRowColorBlind, "Colour-blind bubbles", gs->colorBlind() ? "ON" : "OFF", gs->colorBlind());
 #ifndef __WASM_PORT__
     list.Row(kKeyRowFullscreen, "Fullscreen", gs->fullscreenMode() ? "ON" : "OFF", gs->fullscreenMode());
 #endif
@@ -960,7 +966,7 @@ void MainMenu::NetSetupPanelRender() {
         optYesRect = optNoRect = SDL_Rect{};  // answered -- not tappable anymore
 
         char pnltxt[256];
-        snprintf(pnltxt, sizeof(pnltxt), "Network game\n\n\nEnable chain reaction?\n\n\nY or N?:        %s\n\n\n\n\nConnecting...", SDL_GetKeyName(lastOptInput));
+        snprintf(pnltxt, sizeof(pnltxt), "Network game\n\n\nEnable chain reaction?\n\n\nY or N?:        %s\n\n\n\n\nConnecting...", lastOptInput == SDLK_Y ? "Yes" : "No");
         panelText.UpdateText(const_cast<SDL_Renderer *>(renderer), pnltxt, 0);
         panelText.UpdatePosition({(640/2) - (panelText.Coords()->w / 2), (480/2) - 120});
 
@@ -992,7 +998,8 @@ void MainMenu::NetSetupPanelRender() {
         SDL_Renderer* rend = const_cast<SDL_Renderer*>(renderer);
         optYesRect = {voidPanelRct.x + 30, voidPanelRct.y + voidPanelRct.h - 46, 120, 30};
         optNoRect  = {voidPanelRct.x + voidPanelRct.w - 30 - 120, voidPanelRct.y + voidPanelRct.h - 46, 120, 30};
-        DrawYesNoButtons(rend, optYesRect, optNoRect);
+        DrawYesNoButtons(rend, optYesRect, optNoRect, optFocusYes);
+        menulist::DrawFooterHint(rend, panelText, "Y / N    LEFT/RIGHT choose    ENTER confirm    ESC back");
     } else {
         optYesRect = optNoRect = SDL_Rect{};
     }

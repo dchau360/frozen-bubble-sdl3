@@ -213,6 +213,13 @@ public:
     // row sets both).
     void setMusicEnabled(bool on);
     void setSfxEnabled(bool on);
+    // Volumes, 1..10 (tenths of full). Kept apart from the on/off switches so
+    // turning a sound off and on again comes back at the same level.
+    int musicVolume() const { return musicVol; }
+    int sfxVolume() const { return sfxVol; }
+    void setMusicVolume(int v);
+    void setSfxVolume(int v);
+    void setColorBlind(bool on);
     bool colorBlind() { return colorblindBubbles; }
     // The bubbles (GFX:ModernBubbles, default on): Candy gloss in every
     // mode, or the original ones. (GFX:ModernTheme, the in-game look beside
@@ -387,6 +394,7 @@ private:
     int menuThemeId = kMenuThemeDefault;
     bool useFullscreen = false, colorblindBubbles = false, modernBubbleSet = true;
     bool playMusic = true, playSfx = true, classicSound = false;
+    int musicVol = 10, sfxVol = 10;
     bool showFps = false;
     bool worldHighscores = true;
     bool spAimGuide = false;
