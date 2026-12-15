@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.4.173
+
+- **Same game speed at any frame rate.** The hurry timer, the danger warning, how long bots think and explosions now run on real time, so a slow or fast screen no longer changes them.
+- **Smarter bots.** Bots find shots into narrow gaps, use Swap, and play to the room's mode (clear, pop or survive).
+- **Music and sound volume.** Set each from 10% to 100% in CONTROLS & SETTINGS or the in-game menu, which also gains the colour-blind switch, so touch and gamepad players can reach it.
+- **Random levels are an endless streak.** Your score carries from board to board until you lose, and a loss starts over at RANDOM 1.
+- **Fixes:** 3–5 player side boards shoot from the cannon's centre; the chain-reaction Yes/No prompt shows which button is picked and takes a pad's A; sharper text in the browser; the room's creator leaving no longer ends the match for everyone; a player leaving right after a round no longer loses that round's result; and the server takes more players at once, never stalls on the master server, and limits floods of reports, scores and PIN requests.
+
 ## v2.4.172
 
 - **Popups no longer let input through to the screen behind them.** With the guide, the team picker or the Report / Block page open, typing no longer went into a lobby field underneath, the room's A key no longer opened the team picker on top of the guide, and a tap on a chat line or the connecting indicator behind the guide no longer acted on it. Every popup in the menus now takes all keys, typing and taps while it is open.
