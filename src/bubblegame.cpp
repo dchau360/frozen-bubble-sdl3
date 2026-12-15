@@ -1235,6 +1235,14 @@ void BubbleGame::ReloadGame(int level) {
         QuitToTitle();
         return;
     }
+    // The run's clock stops while the cleared card is up (RunClockMs holds it
+    // at the value it reached). Starting the next level resumes it from that
+    // value: move startTime forward so the seconds spent on the card are not
+    // counted. Must run while gameWon/gameFinish are still set.
+    if (gameWon && sessionMode == SessionMode::Live) {
+        const Uint64 frozen = RunClockMs();
+        FrozenBubble::Instance()->startTime = SDL_GetTicks() - (Uint32)frozen;
+    }
     scorePopups.clear();
     levelStartMs = levelClearMs = 0;
     levelTimeBonus = 0;
