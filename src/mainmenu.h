@@ -35,6 +35,7 @@
 #endif
 
 #include "menubutton.h"
+#include "menutextinput.h"
 #include "networkclient.h"
 #include "shaderstuff.h"
 #include "bubblegame.h"
@@ -657,6 +658,7 @@ private:
     void SPNamePromptRender();
     bool SPNamePromptKey(SDL_Event* e);
     void FinishSPNamePrompt(bool save);
+    menutext::Field SPNameField();
     // "Aim guide is on" prompt (mainmenu_spaim.cpp): START in the 1-player
     // menu (and the pick-a-level start) asks, while the aim guide is on,
     // whether to turn it off, since a run played with it never counts on any

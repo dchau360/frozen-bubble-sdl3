@@ -32,6 +32,7 @@ set(FROZEN_BUBBLE_CORE_SOURCES
     ${FB_SRC}/mainmenu_weekly.cpp
     ${FB_SRC}/mainmenu_account.cpp
     ${FB_SRC}/mainmenu_spname.cpp
+    ${FB_SRC}/menutextinput.cpp
     ${FB_SRC}/mainmenu_spaim.cpp
     ${FB_SRC}/mainmenu_spmodern.cpp
     ${FB_SRC}/mainmenu_howto.cpp

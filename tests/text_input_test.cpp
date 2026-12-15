@@ -2,6 +2,7 @@
 #include <SDL3_ttf/SDL_ttf.h>
 #include "bubblegame.h"
 #include "mainmenu.h"
+#include "menutextinput.h"
 #include "platform.h"
 
 #include <cstdio>
@@ -18,6 +19,21 @@ struct MainMenuTestAccess {
     static std::unique_ptr<MainMenu> create(SDL_Renderer* renderer) {
         return std::unique_ptr<MainMenu>(new MainMenu(renderer, MainMenu::HeadlessTestTag{}));
     }
+    // The 1-player name prompt and the account screen's typed modes, which
+    // go through menutext::HandleEdit.
+    static char* spName(MainMenu& menu) {
+        menu.spNamePrompt = true;
+        menu.spNameInput[0] = '\0';
+        return menu.spNameInput;
+    }
+    static void closeSPName(MainMenu& menu) { menu.spNamePrompt = false; }
+    static char* accountPin(MainMenu& menu) {
+        menu.showingAccount = true;
+        menu.accountMode = 5;  // kModeSetPin
+        menu.accountCodeInput[0] = '\0';
+        return menu.accountCodeInput;
+    }
+    static void closeAccount(MainMenu& menu) { menu.showingAccount = false; menu.accountMode = 0; }
     static char* edit(MainMenu& menu, int mode) {
         menu.showingNetPanel = true;
         menu.networkInLobby = mode != 11;
@@ -62,6 +78,25 @@ int main() {
     SDL_Renderer* renderer = window ? SDL_CreateRenderer(window, nullptr) : nullptr;
     if (!renderer) return 1;
     {
+        // menutext::Append on its own: filters, caps, UTF-8 and '\b'.
+        char buf[8] = "";
+        const menutext::Field any{buf, sizeof(buf), 7, menutext::Chars::Any};
+        menutext::Append(any, u8"ab\tcé界");  // a tab is dropped; 界 would pass 7 bytes
+        CHECK(std::string(buf) == u8"abcé");
+        menutext::Append(any, "\b\b\b\bZ");
+        CHECK(std::string(buf) == "Z");
+        const menutext::Field host{buf, sizeof(buf), 7, menutext::Chars::Host};
+        menutext::Set(host, "a b:1/2.c");
+        CHECK(std::string(buf) == "ab:12.c");
+        // maxBytes past the array is clamped to it.
+        const menutext::Field wide{buf, sizeof(buf), 100, menutext::Chars::Digits};
+        menutext::Set(wide, "1234567890");
+        CHECK(std::string(buf) == "1234567");
+        CHECK(!menutext::UsesBrowserPrompt());
+        CHECK(!menutext::Prompt(wide, "x", ""));
+        CHECK(std::string(buf) == "1234567");
+    }
+    {
         auto menu = MainMenuTestAccess::create(renderer);
         for (int mode : {11, 4, 5}) {
             char* buffer = MainMenuTestAccess::edit(*menu, mode);
@@ -89,6 +124,30 @@ int main() {
             type(*menu, "\bQ");
             CHECK(std::string(buffer) == prefix + "Q");
         }
+        // The name prompt takes only is_nick_ok()'s characters, 10 of them,
+        // and a backspace inside a text event (it used to append nothing
+        // and drop the backspace).
+        char* name = MainMenuTestAccess::spName(*menu);
+        type(*menu, u8"ab c-é_9");
+        CHECK(std::string(name) == "abc-_9");
+        type(*menu, "\b\bX");
+        CHECK(std::string(name) == "abc-X");
+        backspace(*menu);
+        CHECK(std::string(name) == "abc-");
+        type(*menu, "0123456789");
+        CHECK(std::string(name) == "abc-012345");
+        MainMenuTestAccess::closeSPName(*menu);
+
+        // The account screen's PIN field: digits only, at most 8.
+        char* pin = MainMenuTestAccess::accountPin(*menu);
+        type(*menu, "12a34\b5");
+        CHECK(std::string(pin) == "1235");
+        type(*menu, "678901");
+        CHECK(std::string(pin) == "12356789");
+        backspace(*menu);
+        CHECK(std::string(pin) == "1235678");
+        MainMenuTestAccess::closeAccount(*menu);
+
         // The lobby dock also supports Backspace outside its expanded editor.
         char* dock = MainMenuTestAccess::edit(*menu, 0);
         std::strcpy(dock, u8"Aé");

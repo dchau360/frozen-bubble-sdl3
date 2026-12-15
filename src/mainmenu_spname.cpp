@@ -4,6 +4,7 @@
 #include "audiomixer.h"
 #include "gamesettings.h"
 #include "platform.h"
+#include "menutextinput.h"
 #include "worldscores.h"
 #include <cstdlib>
 #include <cstring>
@@ -24,16 +25,6 @@ namespace {
 // (worldscores::SubmitNick drops anything else): 1-10 of [A-Za-z0-9_-]. Only
 // those can be typed here, so what is on screen is what the board shows.
 constexpr size_t kMaxName = 10;
-bool NameChar(char c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-           (c >= '0' && c <= '9') || c == '_' || c == '-';
-}
-void AppendName(char* buf, const char* text) {
-    size_t len = strlen(buf);
-    for (const char* p = text; *p && len < kMaxName; ++p)
-        if (NameChar(*p)) buf[len++] = *p;
-    buf[len] = '\0';
-}
 enum { kSave = 0, kSkip, kButtons };
 }  // namespace
 
@@ -44,33 +35,31 @@ bool MainMenu::SPNamePromptApplies() const {
 
 void MainMenu::OpenSPNamePrompt() {
     spNamePromptAsked = true;
-    spNameInput[0] = '\0';
-    // Prefilled the way the online name editor is, so on a desktop it is
-    // usually one ENTER.
-    if (const char* user = getenv("USER")) AppendName(spNameInput, user);
-#ifdef __WASM_PORT__
-    if (WasmHasTouch()) {
-        // No soft keyboard in SDL3's Emscripten backend: a native prompt,
-        // like the other name fields. Cancel or an empty answer is a skip.
-        char typed[32];
-        spNameInput[0] = '\0';
-        if (WasmPromptText("Name for the online highscores (up to 10 letters/digits):",
-                           "", typed, sizeof(typed)))
-            AppendName(spNameInput, typed);
+    const menutext::Field field = SPNameField();
+    if (menutext::UsesBrowserPrompt()) {
+        // A browser prompt, like the other name fields. Cancel or an empty
+        // answer is a skip.
+        menutext::Set(field, "");
+        menutext::Prompt(field, "Name for the online highscores (up to 10 letters/digits):", "");
         FinishSPNamePrompt(spNameInput[0] != '\0');
         return;
     }
-#endif
+    // Prefilled the way the online name editor is, so on a desktop it is
+    // usually one ENTER.
+    const char* user = getenv("USER");
+    menutext::Set(field, user ? user : "");
     spNamePrompt = true;
     spNameFocus = kSave;
-    SDL_StopTextInput(SDL_GetKeyboardFocus());
-    SDL_StartTextInput(SDL_GetKeyboardFocus());
-    SetTextInputAreaLogical(const_cast<SDL_Renderer*>(renderer), {200, 222, 240, 26});
+    menutext::Open(const_cast<SDL_Renderer*>(renderer), {200, 222, 240, 26});
+}
+
+menutext::Field MainMenu::SPNameField() {
+    return {spNameInput, sizeof(spNameInput), kMaxName, menutext::Chars::Name};
 }
 
 void MainMenu::FinishSPNamePrompt(bool save) {
     spNamePrompt = false;
-    SDL_StopTextInput(SDL_GetKeyboardFocus());
+    menutext::Close();
     if (save && spNameInput[0] != '\0') {
         snprintf(networkPreNick, sizeof(networkPreNick), "%s", spNameInput);
         SavePreNick();  // the shared name, and GameSettings::savedNickname
@@ -138,17 +127,9 @@ void MainMenu::SPNamePromptRender() {
 
 bool MainMenu::SPNamePromptKey(SDL_Event* e) {
     if (!spNamePrompt) return false;
-    if (e->type == SDL_EVENT_TEXT_INPUT) {
-        AppendName(spNameInput, e->text.text);
-        return true;
-    }
+    if (menutext::HandleEdit(SPNameField(), e)) return true;
     if (e->type != SDL_EVENT_KEY_DOWN) return false;
     const SDL_Keycode key = e->key.key;
-    if (key == SDLK_BACKSPACE || key == SDLK_DELETE) {
-        const size_t len = strlen(spNameInput);
-        if (len > 0) spNameInput[len - 1] = '\0';
-        return true;
-    }
     if (e->key.repeat) return true;
     if (key == SDLK_ESCAPE || key == SDLK_AC_BACK) {
         AudioMixer::Instance()->PlaySFX("cancel");
