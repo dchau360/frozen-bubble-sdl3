@@ -209,6 +209,9 @@ private:
     // Sets the scale font text is rasterized at from the window size and the
     // GRAPHICS level (SetTextRenderScale in ttftext.h).
     void UpdateTextScale();
+#ifdef __WASM_PORT__
+    void FitWebWindow();
+#endif
     void AccumulateFrameStats(float elapsedMs);
     void RenderFpsOverlay();
 
