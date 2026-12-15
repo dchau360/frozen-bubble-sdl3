@@ -283,6 +283,8 @@ void HandleLine(Session& s, const std::string& line) {
                 ? "That name and PIN don't match."
                 : payload.compare(0, 14, "TOO_MANY_TRIES") == 0
                 ? "Too many wrong PINs for this name. Try again in an hour."
+                : payload.compare(0, 17, "TOO_MANY_REQUESTS") == 0
+                ? "Too many requests. Wait a minute and try again."
                 : payload.compare(0, 15, "UNKNOWN_COMMAND") == 0
                 ? "The server can't do PINs yet. Try again after it is updated."
                 : "The server refused that PIN.";

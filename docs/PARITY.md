@@ -8,13 +8,13 @@ in [`server/`](../server/).
 
 ## The count
 
-**73 differences from the original**, numbered 1–73 below:
+**75 differences from the original**, numbered 1–75 below:
 
 | Section | Numbers | How many |
 |---|---|---|
 | [Features added](#features-added) | 1–60 | 60 |
 | [Plays differently](#plays-differently) | 61–65 | 5 |
-| [Fixes to the original server](#fixes-to-the-original-server) | 66–73 | 8 |
+| [Fixes to the original server](#fixes-to-the-original-server) | 66–75 | 10 |
 
 Numbers run on from one table to the next, so the last row of the last table
 is the total. When a difference is added, give it the next free number in its
@@ -187,6 +187,8 @@ All of these are in original `fb-server` code and are still present upstream.
 | 71 | **Unchecked master-server reply** | A hostile or broken master-server response could steer the server's own buffer arithmetic; the length is range-checked before use | v2.4.29 |
 | 72 | **Busy discovery port aborted startup** | If anything else held the LAN discovery port the server refused to start at all. It now serves games normally and reports only that broadcast discovery is unavailable | v2.4.31 |
 | 73 | **Lobby free-player count** | `LIST` reported a `free:` count that contradicted the open-player list in the same message, counting players seated in not-yet-started rooms as free | — |
+| 74 | **256-connection ceiling** | Every per-connection table was sized 256 and the event loop used `select()`, which cannot watch a descriptor past `FD_SETSIZE`, so a busy server refused players long before its `-m` limit. It uses `poll()` and tables of 1,024 now | — |
+| 75 | **Master server could freeze every game** | `ADMIN_REREAD`'s blacklist download ran on the event loop with a connect that had no timeout and 20 s waits per read, stalling every room while www.frozen-bubble.org answered (or didn't). It runs on a worker thread now | — |
 
 ---
 

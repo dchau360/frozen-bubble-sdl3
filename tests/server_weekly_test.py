@@ -123,6 +123,7 @@ class WeeklyTestBase(unittest.TestCase):
         env.update(extra_env or {})
         env["FB_SERVER_DISCORD_RELAY"] = f"127.0.0.1:{self.relay.getsockname()[1]}"
         env["FB_SERVER_STATS_FILE"] = str(Path(self.tmpdir.name) / "stats.dat")
+        env["FB_SERVER_REPORT_FILE"] = str(Path(self.tmpdir.name) / "reports.log")
         env["FB_SERVER_WEEKLY_FILE"] = str(self.weekly_file)
         # Never the real ~/.fb-server/hiscores.dat (server/hiscores.c).
         env["FB_SERVER_HISCORE_FILE"] = str(Path(self.tmpdir.name) / "hiscores.dat")
