@@ -681,6 +681,12 @@ bool NetworkClient::IsLeader() {
     return isLeader;
 }
 
+void NetworkClient::SetRoomCreator(const std::string& nick) {
+    if (!currentGame || nick.empty()) return;
+    SDL_Log("Room lead passes from '%s' to '%s'", currentGame->creator.c_str(), nick.c_str());
+    currentGame->creator = nick;
+}
+
 bool NetworkClient::SendBubble(int cx, int cy, int bubbleId) {
     // Leader sends bubble position: b|cx|cy{bubbleId}
     char msg[64];

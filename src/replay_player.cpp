@@ -98,6 +98,7 @@ bool ReplayPlayer::Load(const std::vector<uint8_t> &bytes, const SDL_Renderer *r
     ReplayReader reader(bytes);
     ReplayHeader header;
     if (reader.ReadHeader(header) != DecodeResult::Ok) return false;
+    rulesVersion_ = header.simRulesVersion;
 
     RoundStartRecord start;
     if (reader.ReadRoundStart(start) != DecodeResult::Ok) return false;
@@ -160,6 +161,7 @@ bool ReplayPlayer::Load(const std::vector<uint8_t> &bytes, const SDL_Renderer *r
     auto game = std::make_unique<BubbleGame>(renderer);
     RestoreRoundStart(*game, start);
     if (game->GetSessionMode() != BubbleGame::SessionMode::Playback) return false;
+    game->SetPlaybackRulesVersion(rulesVersion_);
 
     game_ = std::move(game);
     renderer_ = renderer;
@@ -271,6 +273,7 @@ void ReplayPlayer::Restart() {
     auto fresh = std::make_unique<BubbleGame>(renderer_);
     RestoreRoundStart(*fresh, start_);
     if (fresh->GetSessionMode() != BubbleGame::SessionMode::Playback) return;
+    fresh->SetPlaybackRulesVersion(rulesVersion_);
     game_ = std::move(fresh);
 
     cursor_ = 0;
@@ -298,6 +301,7 @@ void ReplayPlayer::SeekToStepIndex(size_t targetIndex) {
         if (!wasHalted) mixer->MuteAll(true);
         return;
     }
+    fresh->SetPlaybackRulesVersion(rulesVersion_);
     game_ = std::move(fresh);
 
     cursor_ = 0;

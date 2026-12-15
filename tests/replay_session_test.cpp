@@ -43,7 +43,13 @@ struct BubbleGameTestAccess {
     static int& frameCount(BubbleGame& game) { return game.frameCount; }
     static int& comboDisplayTimer(BubbleGame& game) { return game.comboDisplayTimer; }
     static bool comboVisible(BubbleGame& game) { return game.comboTextVisible; }
-    static void advance(BubbleGame& game) { game.AdvanceSimulation(); }
+    // A synthetic 60 fps clock: a tight loop on SDL_GetTicks() would see no
+    // time pass between steps, and the real-time timers would never move.
+    static void advance(BubbleGame& game) {
+        static Uint32 clock = SDL_GetTicks() + 1000;
+        clock += 17;
+        game.AdvanceSimulationAtScale(1.0f, clock);
+    }
     static void draw(BubbleGame& game) { game.Draw(); }
     static void finalizeStats(BubbleGame& game) { game.FinalizeRoundStats(); }
     static void submitScore(BubbleGame& game, int idx) { game.SubmitScore(game.bubbleArrays[idx]); }
@@ -110,7 +116,7 @@ int main() {
         singleBubbles.push_back(MakeFallingBubble(BubbleGameTestAccess::rng(game)));
 
         const int sim0 = BubbleGameTestAccess::simStep(game);
-        const int hurry0 = BubbleGameTestAccess::player(game, 0).hurryTimer;
+        const float hurry0 = BubbleGameTestAccess::player(game, 0).hurryTimer;
         const uint32_t rng0 = BubbleGameTestAccess::rng(game).State();
         const float fall0 = singleBubbles[0].posY;
         const int combo0 = BubbleGameTestAccess::comboDisplayTimer(game);
@@ -131,10 +137,10 @@ int main() {
         // exactly once, and no more.
         BubbleGameTestAccess::advance(game);
         CHECK(BubbleGameTestAccess::simStep(game) == sim0 + 1);
-        CHECK(BubbleGameTestAccess::player(game, 0).hurryTimer == hurry0 + 1);
+        CHECK(std::fabs(BubbleGameTestAccess::player(game, 0).hurryTimer - (hurry0 + 1)) < 0.1f);
         BubbleGameTestAccess::advance(game);
         CHECK(BubbleGameTestAccess::simStep(game) == sim0 + 2);
-        CHECK(BubbleGameTestAccess::player(game, 0).hurryTimer == hurry0 + 2);
+        CHECK(std::fabs(BubbleGameTestAccess::player(game, 0).hurryTimer - (hurry0 + 2)) < 0.1f);
     }
 
     // --- comboText draw-then-age is a draw/mutator crossover -----------------

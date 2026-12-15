@@ -285,14 +285,14 @@ static void sanitize_report_field(const char* in, char* out, size_t outsz)
 static char fl_line_unrecognized[] = "MISSING_FB_PROTOCOL_TAG";
 static char fl_proto_mismatch[] = "INCOMPATIBLE_PROTOCOL";
 
-char* nick[256];
-char* geoloc[256];
-char* IP[256];
-int remote_proto_minor[256];
-int admin_authorized[256];
+char* nick[FB_MAX_FDS];
+char* geoloc[FB_MAX_FDS];
+char* IP[FB_MAX_FDS];
+int remote_proto_minor[FB_MAX_FDS];
+int admin_authorized[FB_MAX_FDS];
 // Set by the BOT command; cleared and counted back down in conn_terminated
 // (net.c), the same place nick[]/geoloc[]/IP[] are torn down for this fd.
-int is_bot[256];
+int is_bot[FB_MAX_FDS];
 int bots_connected = 0;
 
 /* Which OS the client runs on (PLATFORM command) and which device its player
@@ -303,15 +303,15 @@ int bots_connected = 0;
  * Discord channel. Cleared alongside nick[]/geoloc[]/IP[] in conn_terminated
  * (net.c). 0 means "never reported", which every consumer renders as nothing
  * at all rather than guessing. */
-char platform_tag[256];
-char input_tag[256];
-char country_tag[256][3];
+char platform_tag[FB_MAX_FDS];
+char input_tag[FB_MAX_FDS];
+char country_tag[FB_MAX_FDS][3];
 
 /* Set when a connection's first NICK arrives while its AUTH challenge is still
  * outstanding (the client sends AUTH, PLATFORM and NICK back to back), so the
  * Discord join alert waits for AUTHSIG and can carry the account's weekly
  * line. Cleared in conn_terminated (net.c). */
-int join_alert_deferred[256];
+int join_alert_deferred[FB_MAX_FDS];
 
 /* A player's name as the Discord posts show it: "bob#7f3a" when fd has
  * signed in to an account (the same tag the weekly lists use), bare "bob"
@@ -1249,8 +1249,41 @@ static void kick_player(int fd, struct game * g, char * nick)
         send_line_log(fd, wn_no_such_player, "KICK");
 }
 
+/* Per-connection rate limits for the commands that write to disk or burn
+ * CPU (REPORT appends to the report file, HISCORE rewrites the hiscores
+ * file, SETPIN/LINKPIN run a keyed hash and rewrite links.dat). Each has a
+ * fixed one-minute window; past its cap the command answers
+ * TOO_MANY_REQUESTS and does nothing. The caps sit far above what the game
+ * ever sends in a minute (one report per player, at most four HISCOREs and
+ * one PIN request per short session), so only a flood reaches them. Per
+ * connection, not per address: browser players share nginx's address as
+ * their TCP peer, and a client that reconnects to start over still pays a
+ * handshake and a banner for every few commands. LINKPIN's own per-name
+ * limit (5 wrong PINs an hour, links.c) still applies on top. */
+enum { RL_REPORT, RL_HISCORE, RL_PIN, RL_KINDS };
+static const int rl_caps[RL_KINDS] = { 5, 12, 6 };
+#define RL_WINDOW_US (60 * G_USEC_PER_SEC)
+static gint64 rl_window_start[FB_MAX_FDS][RL_KINDS];
+static int rl_count[FB_MAX_FDS][RL_KINDS];
+
+static int rate_limited(int fd, int kind, char* msg_orig)
+{
+        gint64 now = g_get_monotonic_time();
+        if (rl_count[fd][kind] == 0 || now - rl_window_start[fd][kind] >= RL_WINDOW_US) {
+                rl_window_start[fd][kind] = now;
+                rl_count[fd][kind] = 0;
+        }
+        if (++rl_count[fd][kind] > rl_caps[kind]) {
+                l2(OUTPUT_TYPE_INFO, "rate limit: %s from %s", msg_orig, IP[fd] ? IP[fd] : "?");
+                send_line_log(fd, "TOO_MANY_REQUESTS", msg_orig);
+                return 1;
+        }
+        return 0;
+}
+
 void player_connects(int fd)
 {
+        memset(rl_count[fd], 0, sizeof(rl_count[fd]));
         tournament_connect(fd);
         open_players = g_list_append(open_players, GINT_TO_POINTER(fd));
 }
@@ -1827,7 +1860,9 @@ int process_msg(int fd, char* msg)
                  * remove anyone they liked. The client-side block list is what
                  * gives the reporter immediate relief; this is the channel for
                  * an operator to see a pattern and act out of band. */
-                if (!args || !(ptr = strchr(args, ' '))) {
+                if (rate_limited(fd, RL_REPORT, (char*)"REPORT ...")) {
+                        /* answered */
+                } else if (!args || !(ptr = strchr(args, ' '))) {
                         send_line_log(fd, wn_missing_arguments, msg_orig);
                 } else {
                         char* reported = args;
@@ -1881,16 +1916,19 @@ int process_msg(int fd, char* msg)
         } else if (streq(current_command, "WEEKLY")) {
                 weekly_command(fd, msg_orig);
         } else if (streq(current_command, "HISCORE")) {
-                hiscore_command(fd, args, msg_orig);
+                if (!rate_limited(fd, RL_HISCORE, msg_orig))
+                        hiscore_command(fd, args, msg_orig);
         } else if (streq(current_command, "HISCORES")) {
                 hiscores_command(fd, args, msg_orig);
         } else if (streq(current_command, "DELETEACCOUNT")) {
                 deleteaccount_command(fd, msg_orig);
         } else if (streq(current_command, "SETPIN")) {
                 /* Logged without its arguments: debug output never shows a PIN. */
-                setpin_command(fd, args, (char*)"SETPIN ...");
+                if (!rate_limited(fd, RL_PIN, (char*)"SETPIN ..."))
+                        setpin_command(fd, args, (char*)"SETPIN ...");
         } else if (streq(current_command, "LINKPIN")) {
-                linkpin_command(fd, args, (char*)"LINKPIN ...");
+                if (!rate_limited(fd, RL_PIN, (char*)"LINKPIN ..."))
+                        linkpin_command(fd, args, (char*)"LINKPIN ...");
         } else if (streq(current_command, "STATUS")) {  // 1.0 command
                 if (!already_in_game(fd)) {
                         send_line_log(fd, wn_not_in_game, msg_orig);
@@ -2115,11 +2153,14 @@ static int report_round_result(struct game* g, const char* winner_nick)
  * to catch a report that never arrives (a player who disconnects
  * mid-report, or an older client that never sends 'S' at all).
  *
- * Deliberately re-reads live g-> state (players_number, players_nick[], ...)
- * rather than a snapshot taken at 'F' time, since a player can leave during
- * the wait -- same reasoning build_roster_csv()/build_wins_csv() already
- * apply to every other round-result field, just now also true of the
- * window between 'F' and this firing. */
+ * Reads live g-> state (players_number, players_nick[], ...) rather than a
+ * snapshot taken at 'F' time. That is safe because nothing is allowed to
+ * change the roster or start the next round under a pending post: a player
+ * leaving (player_part_game_) and the next round's first 'n' both flush it
+ * first, with now = INT64_MAX. Before that, leaving inside the wait dodged
+ * the weekly loss, the last player leaving freed the room with its post
+ * never sent, and a quick 'n' let round two's shots be wiped by round one's
+ * late reset. */
 /* Adds this round to the weekly rankings (weeklystats.c). Runs at the same
  * deferred moment as the Discord RESULT post, so every seat's popped count
  * that is going to arrive has arrived. Bots are skipped entirely; humans
@@ -2346,8 +2387,14 @@ void process_msg_prio_(int fd, char* msg, ssize_t len, struct game* g)
                         /* Only the first 'n' after an 'F' starts the next
                          * round's clock -- the rest are the other seats'
                          * auto-replies to it. */
-                        if (g->result_posted)
+                        if (g->result_posted) {
+                                /* Round one's post goes out before round two's
+                                 * first shot is tallied, or its reset would
+                                 * wipe that shot. */
+                                if (g->stats_pending)
+                                        maybe_fire_pending_result(g, INT64_MAX);
                                 g->round_started_us = g_get_monotonic_time();
+                        }
                         g->result_posted = 0;
                 } else if (len >= 4 && msg[1] == 'i' && is_input_tag_ok(msg[2])) {
                         /* Which device this player is currently shooting with,
@@ -2479,6 +2526,13 @@ void process_msg_prio(int fd, char* msg, ssize_t len)
         process_msg_prio_(fd, msg, len, NULL);
 }
 
+void game_flush_pending_for(int fd)
+{
+        struct game* g = find_game_by_fd(fd);
+        if (g && g->stats_pending)
+                maybe_fire_pending_result(g, INT64_MAX);
+}
+
 void player_part_game(int fd)
 {
         player_part_game_(fd, NULL);
@@ -2496,7 +2550,14 @@ void player_part_game_(int fd, char* reason)
         if (g) {
                 char * save_nick;
                 int j;
-                int i = find_player_number(g, fd);
+                int i;
+                /* A round result still waiting on stragglers goes out now,
+                 * with the leaver still seated: they take their weekly loss
+                 * and appear in the post, and the last player out cannot free
+                 * the room with it unsent. */
+                if (g->stats_pending)
+                        maybe_fire_pending_result(g, INT64_MAX);
+                i = find_player_number(g, fd);
                 int was_playing = (g->status == GAME_STATUS_PLAYING);
                 int leaving_player_index = i;
                 int save_id = g->players_id[i];

@@ -70,6 +70,24 @@ class HiscoreTest(WeeklyTestBase):
         s = self.session()
         self.assertEqual(self.submit(s, 0, 10, 60000, "alice"), "NOT_SIGNED_IN")
 
+    def test_a_flood_of_requests_is_refused(self):
+        """HISCORE, REPORT and SETPIN each have a per-connection cap a minute
+        (server/game.c's rate_limited()); past it the server answers
+        TOO_MANY_REQUESTS, and a fresh connection starts over."""
+        self.start()
+        s = self.session()
+        replies = [self.submit(s, 0, 10, 60000, "alice") for _ in range(13)]
+        self.assertEqual(replies[:12], ["NOT_SIGNED_IN"] * 12)
+        self.assertEqual(replies[12], "TOO_MANY_REQUESTS")
+        replies = [self.ask(s, "FB/1.3 REPORT bob spam", "REPORT: ") for _ in range(6)]
+        self.assertNotIn("TOO_MANY_REQUESTS", replies[:5])
+        self.assertEqual(replies[5], "TOO_MANY_REQUESTS")
+        replies = [self.ask(s, "FB/1.3 SETPIN 1234 alice", "SETPIN: ") for _ in range(7)]
+        self.assertNotIn("TOO_MANY_REQUESTS", replies[:6])
+        self.assertEqual(replies[6], "TOO_MANY_REQUESTS")
+        t = self.session()
+        self.assertEqual(self.submit(t, 0, 10, 60000, "alice"), "NOT_SIGNED_IN")
+
     def test_out_of_range_runs_are_refused(self):
         self.start()
         s = self.session("alice")

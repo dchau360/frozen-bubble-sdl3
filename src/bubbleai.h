@@ -40,6 +40,14 @@ enum class Skill {
     Hard,    // always the best angle it found
 };
 
+// What the round rewards, which changes what a good shot is.
+enum class Goal {
+    Survive,  // Classic: keep the board low and build for later
+    Clear,    // Clear mode: empty the board; a cut is worth even more
+    Pop,      // Race / Timed: every bubble removed counts, popped or dropped
+    PopNow,   // Timed with the clock nearly out: no planning ahead at all
+};
+
 struct Shot {
     float angle = 0.0f;
     int score = 0;
@@ -66,8 +74,12 @@ int ScoreShot(const BubbleArray &board, int row, int col, int colour);
 
 // The angle to fire at. `rng` is advanced, so a caller keeps its own stream
 // and bots stay independent of the game's own rand() sequence.
+//
+// Besides the coarse fan of angles, every gap between two neighbouring
+// angles that land in different cells is probed again in between, so a
+// narrow pocket reachable only through a thin band of angles is still seen.
 Shot ChooseShot(BubbleArray &board, int colour, bool isMini, Skill skill,
-                unsigned *rng);
+                unsigned *rng, Goal goal = Goal::Survive);
 
 }  // namespace BubbleAI
 

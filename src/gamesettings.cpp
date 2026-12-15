@@ -22,6 +22,7 @@
 #include "platform.h"
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <algorithm>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -307,6 +308,8 @@ void GameSettings::ReadSettings()
 
     playMusic = iniparser_getboolean(optDict, "Sound:EnableMusic", true);
     playSfx = iniparser_getboolean(optDict, "Sound:EnableSFX", true);
+    musicVol = std::clamp(iniparser_getint(optDict, "Sound:MusicVolume", 10), 1, 10);
+    sfxVol = std::clamp(iniparser_getint(optDict, "Sound:SFXVolume", 10), 1, 10);
     classicSound = iniparser_getboolean(optDict, "Sound:ClassicAF", false);
 
     speedMultiplier = (float)iniparser_getdouble(
@@ -654,6 +657,24 @@ void GameSettings::setMusicEnabled(bool on) {
     iniparser_set(optDict, "Sound", NULL);
     iniparser_set(optDict, "Sound:EnableMusic", on ? "true" : "false");
     SaveSettings();
+}
+
+void GameSettings::setMusicVolume(int v) {
+    musicVol = std::clamp(v, 1, 10);
+    iniparser_set(optDict, "Sound", NULL);
+    iniparser_set(optDict, "Sound:MusicVolume", std::to_string(musicVol).c_str());
+    SaveSettings();
+}
+
+void GameSettings::setSfxVolume(int v) {
+    sfxVol = std::clamp(v, 1, 10);
+    iniparser_set(optDict, "Sound", NULL);
+    iniparser_set(optDict, "Sound:SFXVolume", std::to_string(sfxVol).c_str());
+    SaveSettings();
+}
+
+void GameSettings::setColorBlind(bool on) {
+    SetValue("GFX:ColorblindBubbles", on ? "true" : "false");
 }
 
 void GameSettings::setSfxEnabled(bool on) {

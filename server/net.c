@@ -148,23 +148,23 @@ static GList * conns = NULL;
 static GList * conns_prio = NULL;
 
 #define INCOMING_DATA_BUFSIZE 16384
-static char * incoming_data_buffers[256];
-static int incoming_data_buffers_count[256];
+static char * incoming_data_buffers[FB_MAX_FDS];
+static int incoming_data_buffers_count[FB_MAX_FDS];
 /* WebSocket classification state for newly accepted connections.
  * 1 = pending (not yet known whether WebSocket or plain TCP).
  * Replaces the synchronous 50 ms accept-time sniff with event-loop
  * upgrade detection. */
-static int ws_pending[256];
+static int ws_pending[FB_MAX_FDS];
 static int ws_pending_count;
 
 /* For WebSocket fds: partial WS frame bytes waiting for the rest of the frame.
  * Kept separate from incoming_data_buffers, which may hold already-decoded game bytes. */
-static char * ws_raw_frame_buf[256];
-static int    ws_raw_frame_len[256];
-static time_t last_data_in[256];
-static time_t minute_for_talk_flood[256];
-int amount_talk_flood[256];
-static int prio[256];
+static char * ws_raw_frame_buf[FB_MAX_FDS];
+static int    ws_raw_frame_len[FB_MAX_FDS];
+static time_t last_data_in[FB_MAX_FDS];
+static time_t minute_for_talk_flood[FB_MAX_FDS];
+int amount_talk_flood[FB_MAX_FDS];
+static int prio[FB_MAX_FDS];
 
 // Hoisted above the output-queue block below, which needs it -- was
 // otherwise declared much further down, right before its first use at the
@@ -210,8 +210,8 @@ static time_t current_time;
 #define OUTQUEUE_MAX_BYTES (256 * 1024)
 #define OUTQUEUE_MAX_AGE_SECONDS 30
 
-static GByteArray * outqueue[256];
-static time_t outqueue_since[256];  // when outqueue[fd] first became non-empty; 0 while empty
+static GByteArray * outqueue[FB_MAX_FDS];
+static time_t outqueue_since[FB_MAX_FDS];  // when outqueue[fd] first became non-empty; 0 while empty
 
 static void outqueue_reset(int fd)
 {
@@ -284,11 +284,18 @@ ssize_t net_queue_send(int fd, const char* data, size_t len)
         return (ssize_t)len;
 }
 
+/* The event loop's view of which descriptors are ready: one byte per
+ * descriptor, filled from poll()'s results. A plain fd_set could not hold
+ * a descriptor past FD_SETSIZE, so select() capped the server at 256. */
+typedef struct { unsigned char on[FB_MAX_FDS]; } fb_fdset;
+#define FB_ISSET(fd, set) ((fd) >= 0 && (fd) < FB_MAX_FDS && ((const fb_fdset *)(set))->on[fd])
+#define FB_SET(fd, set) do { if ((fd) >= 0 && (fd) < FB_MAX_FDS) (set)->on[fd] = 1; } while (0)
+
 static void fill_write_set_if_pending(gpointer data, gpointer user_data)
 {
         int fd = GPOINTER_TO_INT(data);
         if (outqueue[fd] && outqueue[fd]->len > 0)
-                FD_SET(fd, (fd_set *) user_data);
+                FB_SET(fd, (fb_fdset *) user_data);
 }
 
 /* send line adding the protocol in front of the supplied msg */
@@ -356,7 +363,37 @@ ssize_t send_ok(int fd, char* inco_msg)
 
 static void fill_conns_set(gpointer data, gpointer user_data)
 {
-        FD_SET(GPOINTER_TO_INT(data), (fd_set *) user_data);
+        FB_SET(GPOINTER_TO_INT(data), (fb_fdset *) user_data);
+}
+
+/* poll() over every descriptor marked in `want_read`/`want_write`, then
+ * rewrites `want_read` to the ones readable (or hung up or in error, which
+ * a read then reports) and `want_write` to the ones writable -- select()'s
+ * in-place contract, so the loop below reads the results exactly as it did
+ * select()'s. Returns poll()'s result. */
+static int poll_sets(fb_fdset *want_read, fb_fdset *want_write, int timeout_ms)
+{
+        static struct pollfd pfds[FB_MAX_FDS];
+        int n = 0, fd, i, retval;
+        for (fd = 0; fd < FB_MAX_FDS; fd++) {
+                short ev = (want_read->on[fd] ? POLLIN : 0) | (want_write->on[fd] ? POLLOUT : 0);
+                if (!ev) continue;
+                pfds[n].fd = fd;
+                pfds[n].events = ev;
+                pfds[n].revents = 0;
+                n++;
+        }
+        retval = poll(pfds, (nfds_t)n, timeout_ms);
+        memset(want_read, 0, sizeof(*want_read));
+        memset(want_write, 0, sizeof(*want_write));
+        if (retval <= 0) return retval;
+        for (i = 0; i < n; i++) {
+                if (pfds[i].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))
+                        want_read->on[pfds[i].fd] = 1;
+                if (pfds[i].revents & POLLOUT)
+                        want_write->on[pfds[i].fd] = 1;
+        }
+        return retval;
 }
 
 static int recalculate_list_games = 0;
@@ -367,6 +404,7 @@ void conn_terminated(int fd, char* reason)
 {
         if (g_list_find(new_conns, GINT_TO_POINTER(fd))) {  // we can be recursively called if two players disconnect at the exact same time
                 l2(OUTPUT_TYPE_CONNECT, "[%d] Closing connection: %s", fd, reason);
+                game_flush_pending_for(fd);   // before its account and tags are cleared below
                 SOCKET_CLOSE(fd);
                 ws_reset(fd);
                 if (ws_pending[fd]) {
@@ -483,7 +521,7 @@ static void handle_incoming_data_generic(gpointer data, gpointer user_data, int 
          * event loop so accept never blocks (IMP-011). */
         if (ws_pending[fd]) {
                 if (!interrupt_loop_processing
-                    && FD_ISSET(fd, (fd_set *) user_data)) {
+                    && FB_ISSET(fd, user_data)) {
                         /* Data arrived — accumulate and try WebSocket upgrade.
                          * incoming_data_buffers[fd] is unused before classification
                          * completes — reuse it as scratch for the handshake
@@ -572,7 +610,7 @@ static void handle_incoming_data_generic(gpointer data, gpointer user_data, int 
         }
 
         if (!interrupt_loop_processing
-            && (FD_ISSET(fd, (fd_set *) user_data)
+            && (FB_ISSET(fd, user_data)
                 || (incoming_data_buffers_count[fd] > 0 && incoming_data_buffers[fd][incoming_data_buffers_count[fd]-1] == '\n'))) {
                 char buf[INCOMING_DATA_BUFSIZE];
                 ssize_t len;
@@ -801,12 +839,75 @@ static char * get_greets_msg(void)
 }
 
 static char * http_get(char* host, int port, char* path);
-static void download_blacklisted_IPs(void)
+
+/* The master server is fetched on a worker thread, never on the event loop:
+ * http_get() resolves a name, connects with no timeout and then waits up to
+ * 20s per read, so a slow or unreachable www.frozen-bubble.org used to freeze
+ * every game on the server for as long as it took (an ADMIN_REREAD, or a
+ * Windows server's periodic re-registration). One worker at a time
+ * (http_busy), since gethostbyname() is not thread-safe; a fetch asked for
+ * while one is running is dropped, and the next reread asks again. The
+ * downloaded list is handed back through blacklist_pending and installed by
+ * the loop itself (install_pending_blacklist()), so blacklisted_IPs is only
+ * ever touched on the main thread. */
+static gint http_busy = 0;
+static GMutex blacklist_mutex;
+static char* blacklist_pending = NULL;
+
+static gpointer blacklist_worker(gpointer data)
 {
+        (void)data;
         char* doc = http_get("www.frozen-bubble.org", 80, "/servers/blacklisted_IPs");
         if (doc) {
-                if (blacklisted_IPs)
-                        free(blacklisted_IPs);
+                g_mutex_lock(&blacklist_mutex);
+                free(blacklist_pending);
+                blacklist_pending = doc;
+                g_mutex_unlock(&blacklist_mutex);
+        }
+        g_atomic_int_set(&http_busy, 0);
+        return NULL;
+}
+
+static gpointer register_worker(gpointer data)
+{
+        (void)data;
+        register_server(1);
+        g_atomic_int_set(&http_busy, 0);
+        return NULL;
+}
+
+static void start_http_worker(GThreadFunc func, const char* name)
+{
+        if (!g_atomic_int_compare_and_exchange(&http_busy, 0, 1)) {
+                l1(OUTPUT_TYPE_INFO, "Master server busy, skipping %s.", name);
+                return;
+        }
+        GThread* t = g_thread_try_new(name, func, NULL, NULL);
+        if (t)
+                g_thread_unref(t);
+        else
+                g_atomic_int_set(&http_busy, 0);
+}
+
+static void download_blacklisted_IPs(void)
+{
+        start_http_worker(blacklist_worker, "blacklist");
+}
+
+void register_server_async(void)
+{
+        start_http_worker(register_worker, "register");
+}
+
+static void install_pending_blacklist(void)
+{
+        char* doc;
+        g_mutex_lock(&blacklist_mutex);
+        doc = blacklist_pending;
+        blacklist_pending = NULL;
+        g_mutex_unlock(&blacklist_mutex);
+        if (doc) {
+                free(blacklisted_IPs);
                 blacklisted_IPs = asprintf_(",%s", doc);
                 free(doc);
         }
@@ -834,12 +935,15 @@ void connections_manager(void)
                 }
                 int fd;
                 int retval;
-                fd_set conns_set;
-                fd_set write_set;  // fds with a non-empty output queue (BUG-007)
+                // Static: the skip-select fast path below reuses the last
+                // pass's readable set.
+                static fb_fdset conns_set;
+                static fb_fdset write_set;  // fds with a non-empty output queue (BUG-007)
 
                 tournament_tick(g_get_monotonic_time() / G_USEC_PER_SEC);
                 game_tick(g_get_monotonic_time());
                 reregister_server_if_needed();
+                install_pending_blacklist();
 
                 if (recalculate_list_games)
                         calculate_list_games();
@@ -858,14 +962,14 @@ void connections_manager(void)
                 int did_select = !need_another_run;
 
                 if (!need_another_run) {
-                        FD_ZERO(&conns_set);
-                        FD_ZERO(&write_set);
+                        memset(&conns_set, 0, sizeof(conns_set));
+                        memset(&write_set, 0, sizeof(write_set));
                         g_list_foreach(conns, fill_conns_set, &conns_set);
                         g_list_foreach(conns_prio, fill_conns_set, &conns_set);
                         if (tcp_server_socket != -1)
-                                FD_SET(tcp_server_socket, &conns_set);
+                                FB_SET(tcp_server_socket, &conns_set);
                         if (udp_server_socket != -1)
-                                FD_SET(udp_server_socket, &conns_set);
+                                FB_SET(udp_server_socket, &conns_set);
 
                         // Also wake up as soon as a backlogged connection's socket
                         // becomes writable again, rather than only on the next read
@@ -892,10 +996,11 @@ void connections_manager(void)
                                 tv.tv_usec = 0;
                         }
 
-                        if ((retval = select(FD_SETSIZE, &conns_set, &write_set, NULL, &tv)) == -1) {
+                        if ((retval = poll_sets(&conns_set, &write_set,
+                                                (int)(tv.tv_sec * 1000 + tv.tv_usec / 1000))) == -1) {
                                 if (errno == EINTR)
                                         continue;
-                                l1(OUTPUT_TYPE_ERROR, "select: %s", strerror(errno));
+                                l1(OUTPUT_TYPE_ERROR, "poll: %s", strerror(errno));
                                 exit(EXIT_FAILURE);
                         }
 
@@ -943,7 +1048,7 @@ void connections_manager(void)
                 conns = new_conns;
                 iterating_connections = 0;
 
-                if (did_select && tcp_server_socket != -1 && FD_ISSET(tcp_server_socket, &conns_set)) {
+                if (did_select && tcp_server_socket != -1 && FB_ISSET(tcp_server_socket, &conns_set)) {
                         len = sizeof(client_addr);
                         if ((fd = accept(tcp_server_socket, (struct sockaddr *) &client_addr, &len)) == -1) {
                                 l1(OUTPUT_TYPE_ERROR, "accept: %s", strerror(errno));
@@ -951,9 +1056,9 @@ void connections_manager(void)
                         }
 
                         l2(OUTPUT_TYPE_CONNECT, "Accepted connection from %s: fd %d", inet_ntoa(client_addr.sin_addr), fd);
-                        if (fd > 255 || conns_nb() >= max_users || (lan_game_mode && g_list_length(conns_prio) > 0)) {
+                        if (fd >= FB_MAX_FDS || conns_nb() >= max_users || (lan_game_mode && g_list_length(conns_prio) > 0)) {
                                 // don't overrun prio in send_line_log_push
-                                if (fd <= 255) {
+                                if (fd < FB_MAX_FDS) {
                                         send_line_log_push(fd, fl_server_full);
                                 }
                                 l1(OUTPUT_TYPE_INFO, "[%d] Closing connection (server full)", fd);
@@ -1047,7 +1152,7 @@ void connections_manager(void)
                         recalculate_list_games = 1;
                 }
 
-                if (did_select && udp_server_socket != -1 && FD_ISSET(udp_server_socket, &conns_set))
+                if (did_select && udp_server_socket != -1 && FB_ISSET(udp_server_socket, &conns_set))
                         handle_udp_request();
         }
 }
@@ -1143,7 +1248,7 @@ static void help(void)
         printf("     -i minutes                set the minutes interval for reregistering on the master server (except if -q is provided); use 0 to disable the feature; defaults to %d minutes)\n", DEFAULT_INTERVAL_REREGISTER);
         printf("     -l                        LAN mode: create an UDP server (on port %d) to answer broadcasts of clients discovering where are the servers\n", DEFAULT_PORT);
         printf("     -L                        LAN/game mode: create an UDP server as above, but limit number of games to 1 (this is for an FB client hosting a LAN server)\n");
-        printf("     -m max_users              set the maximum of connected users (defaults to %d, physical maximum 255 in non debug mode)\n", DEFAULT_MAX_USERS);
+        printf("     -m max_users              set the maximum of connected users (defaults to %d, at most %d; raise the open-files limit to match)\n", DEFAULT_MAX_USERS, FB_MAX_FDS - 16);
         printf("     -n name                   set the server name presented to players (if unset, defaults to hostname)\n");
         printf("     -o outputtype             set the output type; can be DEBUG, CONNECT, INFO, ERROR; each level includes messages of next level; defaults to INFO\n");
         printf("     -p port                   set the server port (defaults to %d)\n", DEFAULT_PORT);
@@ -1354,10 +1459,10 @@ static void handle_parameter(char command, char * param) {
                 break;
         case 'm':
                 max_users = charstar_to_int(param);
-                if (max_users > 0 && max_users <= 255)
+                if (max_users > 0 && max_users <= FB_MAX_FDS - 16)
                         printf("-m: setting maximum users to '%d'\n", max_users);
                 else {
-                        fprintf(stderr, "-m: '%s' not convertible to int or not in 1..255, ignoring\n", param);
+                        fprintf(stderr, "-m: '%s' not convertible to int or not in 1..%d, ignoring\n", param, FB_MAX_FDS - 16);
                         max_users = DEFAULT_MAX_USERS;
                 }
                 break;

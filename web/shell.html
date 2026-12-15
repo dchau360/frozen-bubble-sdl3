@@ -88,7 +88,11 @@
       // MutationObserver below once SDL sets real dimensions) try again
       // instead of committing to a broken scale.
       if (!(vw > 0) || !(vh > 0)) return;
-      var scale = Math.min(vw / 640, vh / 480);
+      // The game sizes its window (and so the canvas's CSS size) to fit the
+      // page itself, for sharp text; this only centres it and covers the
+      // moment before it does, or a size it cannot reach.
+      var cw = canvas.offsetWidth || 640, ch = canvas.offsetHeight || 480;
+      var scale = Math.min(vw / cw, vh / ch);
       if (!(scale > 0) || !isFinite(scale)) return;
       canvas.style.transform = 'translate(-50%, -50%) scale(' + scale + ')';
     }

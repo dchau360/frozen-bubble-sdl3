@@ -17,6 +17,9 @@
  * Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
+#ifdef __WASM_PORT__
+#include <emscripten.h>
+#endif
 #include "frozenbubble.h"
 #include "brand.h"
 #include "worldscores.h"
@@ -196,11 +199,16 @@ FrozenBubble::FrozenBubble() {
     // doubles it, softening the sharp text (UpdateTextScale) along with
     // everything else. Input is unaffected: every pointer and touch path
     // goes through SDL_RenderCoordinatesFromWindow, which accounts for it.
-    // Not on the web build, whose canvas is pinned at 640x480 below.
     fullscreen |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
 # if !defined(__ANDROID__) && !defined(__IOS_PORT__)
     fullscreen |= SDL_WINDOW_RESIZABLE;
 # endif
+#else
+    // The web build too: FitWebWindow() sizes the window to the page each
+    // frame, and with this its canvas has the screen's real pixels behind
+    // it, so the text (UpdateTextScale) is drawn sharp rather than a
+    // 640x480 canvas being stretched by the page.
+    fullscreen |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
 #endif
     window = SDL_CreateWindow(kBrandWindowTitle, resolution.x, resolution.y, fullscreen);
     // SDL3: texture scale mode is set per-texture, not globally via hint.
@@ -367,7 +375,6 @@ FrozenBubble::~FrozenBubble() {
 }
 
 #ifdef __WASM_PORT__
-#include <emscripten.h>
 static void wasm_one_frame() {
     FrozenBubble* fb = FrozenBubble::Instance();
     if (fb) fb->RunOneFrame();
@@ -478,6 +485,29 @@ void FrozenBubble::RenderFpsOverlay()
 // canvas's, so it stays sharp when the canvas is stretched to a big or dense
 // screen; the board's pixel art is still stretched as before. The GRAPHICS
 // level's Low keeps the old stretched text, for a device that struggles.
+#ifdef __WASM_PORT__
+// The web build's window follows the page: as large as fits the browser
+// viewport at 4:3 (the game still draws to its 640x480 logical canvas,
+// letterboxed by the renderer), so the canvas has a pixel for every screen
+// pixel and the text is drawn at that size. It used to stay 640x480 and the
+// page scaled it up with CSS, blurring everything. Exactly 4:3, so a touch's
+// normalized window position is still a canvas position. Skipped while the
+// viewport reads 0 (seen in itch.io's iframe on iOS at load).
+void FrozenBubble::FitWebWindow() {
+    if (!window) return;
+    const int vw = EM_ASM_INT({ return window.innerWidth | 0; });
+    const int vh = EM_ASM_INT({ return window.innerHeight | 0; });
+    if (vw <= 0 || vh <= 0) return;
+    int w = std::min(vw, vh * 4 / 3) / 4 * 4;
+    if (w < 160) return;
+    const int h = w * 3 / 4;
+    int cw = 0, ch = 0;
+    SDL_GetWindowSize(window, &cw, &ch);
+    if (std::abs(cw - w) < 4 && std::abs(ch - h) < 4) return;
+    SDL_SetWindowSize(window, w, h);
+}
+#endif
+
 void FrozenBubble::UpdateTextScale() {
     float scale = 1.f;
     SDL_FRect r{};
@@ -580,6 +610,9 @@ void FrozenBubble::RunOneFrame()
 #endif
 
     // render
+#ifdef __WASM_PORT__
+    FitWebWindow();
+#endif
     UpdateTextScale();
     if(!IsGamePause) {
         // Clear to opaque black explicitly. SDL_RenderClear paints with

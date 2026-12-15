@@ -33,6 +33,11 @@
 #include <utility>
 #include <vector>
 
+// A mini board's launch rect is laid out for a full-size bubble (it is drawn
+// at 32px); a 16px shot leaves from its centre, half a mini bubble in, as the
+// original's (left + right) / 2 - BUBBLE_SIZE / 2 with the size halved puts it.
+constexpr int kMiniLaunchInset = 8;
+
 inline int LaunchSubstepCount(int bubbleSize, float deltaScale) {
     if (!std::isfinite(deltaScale) || deltaScale <= 0.0f) return 1;
     const float distance = static_cast<float>(BUBBLE_SPEED) * deltaScale;
@@ -83,6 +88,11 @@ struct SingleBubble {
     // Fired with the swap button: the pocketed bubble. Drawing only (the
     // ring BubbleGame::DrawSwapShotRing puts round it in flight).
     bool swapShot = false;
+    // Launch speed relative to BUBBLE_SPEED: 0.5 on a 3-5 player game's mini
+    // boards, as the original halves $BUBBLE_SPEED with the bubble size
+    // there (iter_players). Mini shots used to fly at full speed, twice as
+    // fast for their board.
+    float speedScale = 1.0f;
     float speedX = 0, speedY = 0, genSpeed = 0; // used for falling bubbles
     bool chainExists = false; // enable chain reaction animation
     SDL_Point chainDest = {}; //where to land when chain reacting
@@ -121,15 +131,20 @@ struct SingleBubble {
         return (xs + dy * dy) < distanceCollision; 
     }
 
-    void UpdatePosition(float deltaScale) {
+    // realFrames: the real time this step covers, in 60 fps frames
+    // (BubbleGame::stepRealFrames). Exploding bubbles move by it, so a 144 Hz
+    // browser no longer flings them twice as fast; < 0 keeps the old
+    // once-per-step motion, which a replay recorded before simRulesVersion 2
+    // needs to play back as it was recorded.
+    void UpdatePosition(float deltaScale, float realFrames = -1.0f) {
         const float ds = deltaScale;
         if (launching) {
             // Update old positions
             oldPosX = posX;
             oldPosY = posY;
 
-            float dx = ((float)BUBBLE_SPEED) * cosf(direction) * ds;
-            float dy = ((float)BUBBLE_SPEED) * sinf(direction) * ds;
+            float dx = ((float)BUBBLE_SPEED) * speedScale * cosf(direction) * ds;
+            float dy = ((float)BUBBLE_SPEED) * speedScale * sinf(direction) * ds;
 
             // Update float positions
             posX += dx;  // Move in direction of angle (cos gives correct sign)
@@ -227,13 +242,22 @@ struct SingleBubble {
                         pos.y = (int)posY;
                     }
                 }
-                if(pos.y > 470) shouldClear = true;
+                // A chain bubble dips below the board before it swoops back
+                // up; at a high step scale that dip went past 470 and the
+                // bubble was deleted mid-flight, so its chain never landed.
+                // It is only dropped once far off screen (it always turns).
+                if (chainExists && realFrames >= 0.0f) {
+                    if (pos.y > 960) shouldClear = true;
+                } else if (pos.y > 470) {
+                    shouldClear = true;
+                }
             }
         }
         else if (exploding) {
-            posX += speedX * 0.5;
-            posY += speedY * 0.5;
-            speedY += FREEFALL_CONSTANT * 0.5;
+            const float k = realFrames >= 0.0f ? 0.5f * realFrames : 0.5f;
+            posX += speedX * k;
+            posY += speedY * k;
+            speedY += FREEFALL_CONSTANT * k;
             pos.x = (int)posX;
             pos.y = (int)posY;
             if(pos.y > 470) shouldClear = true;

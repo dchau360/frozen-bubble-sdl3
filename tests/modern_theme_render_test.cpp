@@ -252,11 +252,11 @@ int main() {
         CHECK(!BubbleGameTestAccess::menuHit(game, 24, 24));   // hidden while open
         BubbleGameTestAccess::paused(game);
         Dump(renderer, "1i-menu");
-        // RESUME, RESTART LEVEL, START OVER, SOUND, MUSIC, CONTROLS, QUIT:
-        // a column, every row on screen.
-        CHECK(BubbleGameTestAccess::menuRows(game) == 7);
+        // RESUME, RESTART LEVEL, START OVER, SOUND, MUSIC, COLOUR-BLIND,
+        // CONTROLS, QUIT: a column, every row on screen.
+        CHECK(BubbleGameTestAccess::menuRows(game) == 8);
         const SDL_Rect resume = BubbleGameTestAccess::menuBtn(game, 0);
-        const SDL_Rect quit = BubbleGameTestAccess::menuBtn(game, 6);
+        const SDL_Rect quit = BubbleGameTestAccess::menuBtn(game, 7);
         CHECK(OnScreen(resume) && OnScreen(quit));
         CHECK(resume.y + resume.h <= quit.y);   // RESUME on top
         // UP/DOWN move down the column and wrap; ESC resumes, as does
@@ -266,7 +266,7 @@ int main() {
         CHECK(BubbleGameTestAccess::menuFocus(game) == 1);
         BubbleGameTestAccess::menuKey(game, SDLK_UP);
         BubbleGameTestAccess::menuKey(game, SDLK_UP);
-        CHECK(BubbleGameTestAccess::menuFocus(game) == 6);
+        CHECK(BubbleGameTestAccess::menuFocus(game) == 7);
 
         // SOUND and MUSIC flip their settings, and flip back.
         GameSettings* gs = GameSettings::Instance();
@@ -284,6 +284,27 @@ int main() {
         BubbleGameTestAccess::menuKey(game, SDLK_RETURN);
         CHECK(gs->canPlayMusic() == musicBefore);
         CHECK(BubbleGameTestAccess::menuOpen(game));
+        // LEFT/RIGHT on MUSIC set its volume; down at 10% it switches off,
+        // and RIGHT brings it back at that level.
+        gs->setMusicEnabled(true);
+        gs->setMusicVolume(2);
+        BubbleGameTestAccess::menuKey(game, SDLK_LEFT);
+        CHECK(gs->musicVolume() == 1 && gs->canPlayMusic());
+        BubbleGameTestAccess::menuKey(game, SDLK_LEFT);
+        CHECK(gs->musicVolume() == 1 && !gs->canPlayMusic());
+        BubbleGameTestAccess::menuKey(game, SDLK_RIGHT);
+        CHECK(gs->musicVolume() == 1 && gs->canPlayMusic());
+        BubbleGameTestAccess::menuKey(game, SDLK_RIGHT);
+        CHECK(gs->musicVolume() == 2);
+        gs->setMusicVolume(10);
+        gs->setMusicEnabled(musicBefore);
+        // COLOUR-BLIND flips the bubble set, by ENTER or LEFT/RIGHT.
+        BubbleGameTestAccess::menuKey(game, SDLK_DOWN);
+        const bool blindBefore = gs->colorBlind();
+        BubbleGameTestAccess::menuKey(game, SDLK_RETURN);
+        CHECK(gs->colorBlind() == !blindBefore);
+        BubbleGameTestAccess::menuKey(game, SDLK_RIGHT);
+        CHECK(gs->colorBlind() == blindBefore);
 
         // CONTROLS: a page of the player's keys; ENTER waits for a key, the
         // next one becomes the binding, ESC backs out to the menu.
@@ -302,7 +323,7 @@ int main() {
         gs->player1Keys.left = leftBefore;
         BubbleGameTestAccess::menuKey(game, SDLK_ESCAPE);
         CHECK(BubbleGameTestAccess::menuOnPage(game, 0));
-        CHECK(BubbleGameTestAccess::menuFocus(game) == 5);   // back on CONTROLS
+        CHECK(BubbleGameTestAccess::menuFocus(game) == 6);   // back on CONTROLS
         CHECK(BubbleGameTestAccess::menuOpen(game));
 
         // RESTART LEVEL asks first, CANCEL focused, and CANCEL goes back.
@@ -434,8 +455,9 @@ int main() {
         BubbleGameTestAccess::paused(game);
         Dump(renderer, "8c-local-menu");
         // No RESTART LEVEL / START OVER outside the campaign: RESUME,
-        // SOUND, MUSIC, CONTROLS, QUIT. The controls page picks a player.
-        CHECK(BubbleGameTestAccess::menuRows(game) == 5);
+        // SOUND, MUSIC, COLOUR-BLIND, CONTROLS, QUIT. The controls page
+        // picks a player.
+        CHECK(BubbleGameTestAccess::menuRows(game) == 6);
         BubbleGameTestAccess::menuKey(game, SDLK_UP);
         BubbleGameTestAccess::menuKey(game, SDLK_UP);    // CONTROLS
         BubbleGameTestAccess::menuKey(game, SDLK_RETURN);

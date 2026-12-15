@@ -190,7 +190,7 @@ int PlaceAndScore(Grid &grid, int row, int col, int colour,
 // leave, and simulating the shot twice per candidate would double the cost.
 // Split out of ChooseShot so the header can expose it to tests, which must
 // bind to the real weights instead of restating them.
-int LandingScore(Grid &grid, int row, int col, int colour) {
+int LandingScore(Grid &grid, int row, int col, int colour, Goal goal = Goal::Survive) {
     int popped = 0, detached = 0, groupSize = 0;
     PlaceAndScore(grid, row, col, colour, &popped, &detached, &groupSize);
     // Weight the pieces separately: a pop is good, but so is parking next
@@ -199,12 +199,18 @@ int LandingScore(Grid &grid, int row, int col, int colour) {
     // PlaceAndScore mutates the grid, so the edge test can still read the
     // last column here.
     const int lastColumnOfThatRow = static_cast<int>(grid[row].size()) - 1;
-    int score = kPopped * popped + kDetached * detached;
+    // Race and Timed count a dropped bubble exactly like a popped one; Clear
+    // wants the board empty, so a cut that takes a whole branch is worth more
+    // still, and keeping a lane open matters less with nothing coming down.
+    const int detachedWeight = goal == Goal::Clear ? kDetached * 3 / 2
+                             : (goal == Goal::Pop || goal == Goal::PopNow) ? kPopped
+                             : kDetached;
+    int score = kPopped * popped + detachedWeight * detached;
     if (popped == 0 && detached == 0)
         score += kCluster * (groupSize - 1);
     score -= kRowPenalty * row;
     if (row == 0) score -= kCeilingPenalty;
-    if (col == 0 || col == lastColumnOfThatRow) score += kEdgeBonus;
+    if (goal != Goal::Clear && (col == 0 || col == lastColumnOfThatRow)) score += kEdgeBonus;
     if (row >= kDangerRow) score -= kDangerPenalty;
     return score;
 }
@@ -239,7 +245,7 @@ int BestFollowUpScore(const Grid &grid, int nextColour) {
 bool PredictLanding(BubbleArray &board, float angle, int colour, bool isMini,
                     int *row, int *col) {
     const int bubbleSize = isMini ? 16 : 32;
-    const float startX = static_cast<float>(board.curLaunchRct.x);
+    const float startX = static_cast<float>(board.curLaunchRct.x + (isMini ? kMiniLaunchInset : 0));
     const float startY = static_cast<float>(board.curLaunchRct.y);
 
     SingleBubble probe{board.playerAssigned, colour, startX, startY, startX, startY,
@@ -247,6 +253,7 @@ bool PredictLanding(BubbleArray &board, float angle, int colour, bool isMini,
                        false, true, board.leftLimit, board.rightLimit, board.topLimit,
                        false, bubbleSize};
     probe.simulated = true;
+    if (isMini) probe.speedScale = 0.5f;
 
     const int substeps = LaunchSubstepCount(bubbleSize, 1.0f);
     const float subscale = 1.0f / static_cast<float>(substeps);
@@ -280,7 +287,7 @@ int ScoreShot(const BubbleArray &board, int row, int col, int colour) {
 }
 
 Shot ChooseShot(BubbleArray &board, int colour, bool isMini, Skill skill,
-                unsigned *rng) {
+                unsigned *rng, Goal goal) {
     auto next_random = [rng]() {
         *rng = *rng * 1103515245u + 12345u;
         return (*rng >> 16) & 0x7fff;
@@ -293,8 +300,12 @@ Shot ChooseShot(BubbleArray &board, int colour, bool isMini, Skill skill,
     // They still cannot talk the bot into a worse shot for the sake of a
     // combo. Easy gets none: a bot that does not reliably see the best shot
     // in front of it has no business planning a second one ahead.
-    const int lookaheadWeight =
+    // Race and Timed reward what comes off now over a setup, so planning
+    // counts for half there, and nothing once a Timed clock is nearly out.
+    int lookaheadWeight =
         skill == Skill::Hard ? 6 : skill == Skill::Normal ? 2 : 0;
+    if (goal == Goal::Pop) lookaheadWeight /= 2;
+    if (goal == Goal::PopNow) lookaheadWeight = 0;
 
     // Several neighbouring candidate angles usually funnel into the same
     // landing cell (the `distinct` collapse below relies on exactly that), so
@@ -308,18 +319,18 @@ Shot ChooseShot(BubbleArray &board, int colour, bool isMini, Skill skill,
     std::map<std::pair<int, int>, int> scoreCache;
 
     std::vector<Shot> ranked;
-    for (int i = 0; i < kCandidates; ++i) {
-        const float angle = kMinAngle +
-            (kMaxAngle - kMinAngle) * static_cast<float>(i) /
-            static_cast<float>(kCandidates - 1);
+    auto consider = [&](float angle, int *rowOut, int *colOut) {
         int row = -1, colIdx = -1;
-        if (!PredictLanding(board, angle, colour, isMini, &row, &colIdx)) continue;
+        *rowOut = *colOut = -1;
+        if (!PredictLanding(board, angle, colour, isMini, &row, &colIdx)) return;
+        *rowOut = row;
+        *colOut = colIdx;
 
         int score;
         auto [cached, inserted] = scoreCache.try_emplace({row, colIdx}, 0);
         if (inserted) {
             Grid grid = ColourGrid(board);
-            score = LandingScore(grid, row, colIdx, colour);
+            score = LandingScore(grid, row, colIdx, colour, goal);
             // Look one shot further using the bubble already queued behind
             // this one -- the same preview a person reads off the launcher,
             // not information the bot has that a player does not.
@@ -331,6 +342,27 @@ Shot ChooseShot(BubbleArray &board, int colour, bool isMini, Skill skill,
             score = cached->second;
         }
         ranked.push_back({angle, score, row, colIdx, true});
+    };
+    // A stronger bot sweeps a finer fan: a cell can sit behind an island of
+    // angles a degree wide, between two fan angles that both land elsewhere,
+    // and only a finer sweep sees it at all. Hard looks 4x as closely as the
+    // base fan, Normal 2x.
+    const int density = skill == Skill::Hard ? 4 : skill == Skill::Normal ? 2 : 1;
+    const int fan = (kCandidates - 1) * density + 1;
+    const float spacing = (kMaxAngle - kMinAngle) / static_cast<float>(fan - 1);
+    std::vector<std::pair<int, int>> landed(fan);
+    for (int i = 0; i < fan; ++i)
+        consider(kMinAngle + spacing * static_cast<float>(i), &landed[i].first, &landed[i].second);
+    // Between two neighbours that land in different cells there may be a
+    // third cell reachable only through a band narrower than the fan's
+    // spacing -- a pocket behind two bubbles, a tight bank shot. Look there
+    // too, at a quarter of the spacing.
+    for (int i = 0; i + 1 < fan; ++i) {
+        if (landed[i] == landed[i + 1]) continue;
+        for (int k = 1; k <= 3; ++k) {
+            int r, c;
+            consider(kMinAngle + spacing * (static_cast<float>(i) + 0.25f * static_cast<float>(k)), &r, &c);
+        }
     }
     if (ranked.empty()) return {};
 

@@ -175,6 +175,7 @@ void AudioMixer::PlayMusic(const char *track)
         SDL_SetNumberProperty(opts, MIX_PROP_PLAY_LOOPS_NUMBER, -1);
         MIX_PlayTrack(musicTrack, opts);
         SDL_DestroyProperties(opts);
+        MIX_SetTrackGain(musicTrack, gameSettings->musicVolume() / 10.0f);
     }
 }
 
@@ -212,6 +213,7 @@ void AudioMixer::PlaySFX(const char *sfx, float pitchRatio, float pan)
 
     MIX_SetTrackAudio(track, audio);
     MIX_SetTrackLoops(track, 0);
+    MIX_SetTrackGain(track, gameSettings->sfxVolume() / 10.0f);
     MIX_SetTrackFrequencyRatio(track, pitchRatio);
     if (pan == 0.0f) {
         MIX_SetTrackStereo(track, nullptr);
@@ -226,6 +228,29 @@ void AudioMixer::PlaySFX(const char *sfx, float pitchRatio, float pan)
     ++testSfxPlayCount;
 #endif
     MIX_PlayTrack(track, 0);
+}
+
+void AudioMixer::MusicVolumeChanged() {
+    if (musicTrack) MIX_SetTrackGain(musicTrack, gameSettings->musicVolume() / 10.0f);
+}
+
+void AudioMixer::StepVolume(bool music, int dir, bool paused) {
+    GameSettings* gs = gameSettings;
+    const bool on = music ? gs->canPlayMusic() : gs->canPlaySFX();
+    const int vol = music ? gs->musicVolume() : gs->sfxVolume();
+    if (dir > 0 && !on) {
+        if (music) { gs->setMusicEnabled(true); MusicSwitched(true, paused); }
+        else gs->setSfxEnabled(true);
+    } else if (dir > 0) {
+        if (music) gs->setMusicVolume(vol + 1); else gs->setSfxVolume(vol + 1);
+    } else if (on && vol <= 1) {
+        if (music) { gs->setMusicEnabled(false); MusicSwitched(false, paused); }
+        else gs->setSfxEnabled(false);
+    } else if (on) {
+        if (music) gs->setMusicVolume(vol - 1); else gs->setSfxVolume(vol - 1);
+    }
+    if (music) MusicVolumeChanged();
+    PlaySFX("menu_change");   // at the new effects level, so it can be judged
 }
 
 void AudioMixer::PauseMusic(){

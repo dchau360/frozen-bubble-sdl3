@@ -64,7 +64,10 @@ void BubbleGame::LaunchBubble(BubbleArray &bArray) {
     float startX = (float)bArray.curLaunchRct.x;
     float startY = (float)bArray.curLaunchRct.y;
     bool isMiniLaunch = (currentSettings.playerCount >= 3 && bArray.playerAssigned >= 1);
+    const bool miniFixed = isMiniLaunch && MiniLaunchFixed();
+    if (miniFixed) startX += kMiniLaunchInset;
     singleBubbles.push_back({bArray.playerAssigned, bArray.curLaunch, startX, startY, startX, startY, {(int)startX, (int)startY}, {}, bArray.shooterSprite.angle, false, true, bArray.leftLimit, bArray.rightLimit, bArray.topLimit, lowGfx, isMiniLaunch ? 16 : 32});
+    if (miniFixed) singleBubbles.back().speedScale = 0.5f;
     PickNextBubble(bArray);
     FrozenBubble::Instance()->totalBubbles++;
     // Stats: count shots for locally-owned arrays only (remote arrays sync via 'S').
@@ -113,8 +116,46 @@ void BubbleGame::DriveBot(BubbleArray &bArray, float deltaScale) {
         const BubbleAI::Skill skill =
             bArray.botSkill <= 0 ? BubbleAI::Skill::Easy :
             bArray.botSkill == 1 ? BubbleAI::Skill::Normal : BubbleAI::Skill::Hard;
-        const BubbleAI::Shot shot =
-            BubbleAI::ChooseShot(bArray, bArray.curLaunch, isMini, skill, &bArray.botRng);
+        // What the round rewards changes what a good shot is.
+        BubbleAI::Goal goal = BubbleAI::Goal::Survive;
+        switch (currentSettings.gameMode) {
+            case GameMode::Clear: goal = BubbleAI::Goal::Clear; break;
+            case GameMode::Race: goal = BubbleAI::Goal::Pop; break;
+            case GameMode::Timed:
+                goal = TimedSecondsRemaining() <= 10 ? BubbleAI::Goal::PopNow : BubbleAI::Goal::Pop;
+                break;
+            default: break;
+        }
+        BubbleAI::Shot shot =
+            BubbleAI::ChooseShot(bArray, bArray.curLaunch, isMini, skill, &bArray.botRng, goal);
+        bArray.botSwap = false;
+        // Swap, as a player would use it, from Normal up: fire the pocketed
+        // bubble when it does clearly better than the loaded one, or, with
+        // the pocket empty, pocket a loaded bubble that has nowhere useful to
+        // go when the next one does. A clear margin (two popped bubbles) so
+        // the bot does not dither between two near-equal shots.
+        constexpr int kSwapMargin = 24;
+        if (skill != BubbleAI::Skill::Easy && FireNextAllowed()) {
+            if (bArray.pocketColor >= 0 && bArray.pocketColor != bArray.curLaunch) {
+                const BubbleAI::Shot pocketShot =
+                    BubbleAI::ChooseShot(bArray, bArray.pocketColor, isMini, skill, &bArray.botRng, goal);
+                if (pocketShot.valid && (!shot.valid || pocketShot.score > shot.score + kSwapMargin)) {
+                    shot = pocketShot;
+                    bArray.botSwap = true;
+                }
+            } else if (bArray.pocketColor < 0 && bArray.nextBubble != bArray.curLaunch) {
+                const BubbleAI::Shot nextShot =
+                    BubbleAI::ChooseShot(bArray, bArray.nextBubble, isMini, skill, &bArray.botRng, goal);
+                if (nextShot.valid && (!shot.valid || nextShot.score > shot.score + kSwapMargin)) {
+                    // Pocketing fires nothing, so there is nothing to aim:
+                    // press now and choose again with the new bubble.
+                    bArray.botSwap = true;
+                    bArray.shooterAction = true;
+                    bArray.botTargetAngle = -1.0f;
+                    return;
+                }
+            }
+        }
         // No angle lands anywhere -- fire straight up rather than freezing.
         bArray.botTargetAngle = shot.valid ? shot.angle : (float)PI / 2.0f;
 
@@ -131,7 +172,7 @@ void BubbleGame::DriveBot(BubbleArray &bArray, float deltaScale) {
     }
 
     if (bArray.botThinkFrames > 0) {
-        bArray.botThinkFrames--;
+        bArray.botThinkFrames -= stepRealFrames;
         return;
     }
 
@@ -197,6 +238,10 @@ PlayerControls BubbleGame::ResolvePlayerControls(BubbleArray &bArray, float delt
 
         if (acceptInput && bArray.isBot) {
             DriveBot(bArray, deltaScale);
+            if (bArray.shooterAction) {
+                fireNext = bArray.botSwap && FireNextAllowed();
+                bArray.botSwap = false;
+            }
         } else if (acceptInput) {
             if (currentSettings.localMultiplayer && bArray.playerAssigned >= 0 && bArray.playerAssigned < 5) {
                 // Local multiplayer: keyboard first (always works, matches 1P path),
@@ -292,7 +337,7 @@ PlayerControls BubbleGame::ResolvePlayerControls(BubbleArray &bArray, float delt
             if (bArray.hurryTimer >= TIME_HURRY_WARN) {
                 bArray.hurryWarnVisible = (bArray.warnTimer <= HURRY_WARN_FC / 2);
                 if (bArray.hurryWarnVisible && bArray.warnTimer == 0) PlaySFX("hurry");
-                bArray.warnTimer++;
+                bArray.warnTimer += stepRealFrames;
                 if (bArray.warnTimer > HURRY_WARN_FC) {
                     bArray.warnTimer = 0;
                 }
@@ -305,7 +350,7 @@ PlayerControls BubbleGame::ResolvePlayerControls(BubbleArray &bArray, float delt
             if (bArray.hurryTimer >= TIME_HURRY_WARN_MP) {
                 bArray.hurryWarnVisible = (bArray.warnTimer <= HURRY_WARN_MP_FC / 2);
                 if (bArray.hurryWarnVisible && bArray.warnTimer == 0) PlaySFX("hurry");
-                bArray.warnTimer++;
+                bArray.warnTimer += stepRealFrames;
                 if (bArray.warnTimer > HURRY_WARN_MP_FC) {
                     bArray.warnTimer = 0;
                 }
@@ -314,7 +359,7 @@ PlayerControls BubbleGame::ResolvePlayerControls(BubbleArray &bArray, float delt
                 }
             }
         }
-        bArray.hurryTimer++;
+        bArray.hurryTimer += stepRealFrames;
     }
 
     // Mouse/touch fire: inject as shooterAction before the fire check.
@@ -755,9 +800,9 @@ void BubbleGame::UpdateSingleBubblesAtScale(float deltaScale) {
         // else retains one full-scale position update per frame, including remote
         // launch animation and falling, chained, and exploding bubbles.
         if (sBubble.chainExists && !sBubble.chainReachedDest) {
-            sBubble.UpdatePosition(deltaScale);
+            sBubble.UpdatePosition(deltaScale, MotionRealFrames());
         } else if (!sBubble.chainExists && !locallySimulatedLaunch) {
-            sBubble.UpdatePosition(deltaScale);
+            sBubble.UpdatePosition(deltaScale, MotionRealFrames());
         }
 
         // NOW check if chain reaction completed (after UpdatePosition set the flag)

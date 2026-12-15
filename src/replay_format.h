@@ -57,7 +57,10 @@ inline constexpr uint16_t kCurrentFormatVersion = 1;
 // behavior (RNG algorithm, physics, malus rules, etc.) would make an old
 // recording replay differently even though the container format itself is
 // unchanged.
-inline constexpr uint16_t kCurrentSimRulesVersion = 1;
+//   2: exploding bubbles move by real time rather than once per step, and a
+//      chain-reaction bubble is no longer deleted when its dip below the board
+//      passes y 470 (BubbleGame::MotionRealFrames()).
+inline constexpr uint16_t kCurrentSimRulesVersion = 2;
 
 // Reject any record whose declared payload length exceeds this before doing
 // any read/allocate with it, so a corrupted or hostile length prefix cannot

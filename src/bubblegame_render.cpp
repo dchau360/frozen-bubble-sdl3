@@ -516,7 +516,7 @@ void BubbleGame::DrawGameMenu(SDL_Renderer* rend) {
         card.title = "MENU";
         // A 1-player run's standing, as the PAUSED card shows it.
         if (ShowsShotCount()) {
-            card.stats[0] = {"LEVEL", currentSettings.randomLevels ? "RANDOM" : std::to_string(curLevel)};
+            card.stats[0] = {"LEVEL", (currentSettings.randomLevels ? "RANDOM " : "") + std::to_string(curLevel)};
             card.stats[1] = {"SCORE", modernui::FormatNumber(bubbleArrays[0].score)};
             card.stats[2] = {"SHOTS", modernui::FormatNumber(runShots)};
             card.statCount = 3;
@@ -529,11 +529,15 @@ void BubbleGame::DrawGameMenu(SDL_Renderer* rend) {
                 case GameMenuItem::StartOver: card.labels[i] = "START OVER"; break;
                 case GameMenuItem::Sound:
                     card.labels[i] = "SOUND";
-                    card.values[i] = gs->canPlaySFX() ? "ON" : "OFF";
+                    card.values[i] = gs->canPlaySFX() ? std::to_string(gs->sfxVolume() * 10) + "%" : "OFF";
                     break;
                 case GameMenuItem::Music:
                     card.labels[i] = "MUSIC";
-                    card.values[i] = gs->canPlayMusic() ? "ON" : "OFF";
+                    card.values[i] = gs->canPlayMusic() ? std::to_string(gs->musicVolume() * 10) + "%" : "OFF";
+                    break;
+                case GameMenuItem::ColorBlind:
+                    card.labels[i] = "COLOUR-BLIND";
+                    card.values[i] = gs->colorBlind() ? "ON" : "OFF";
                     break;
                 case GameMenuItem::Controls: card.labels[i] = "CONTROLS"; break;
                 case GameMenuItem::Quit: card.labels[i] = currentSettings.networkGame ? "LEAVE" : "QUIT"; break;
@@ -572,7 +576,8 @@ void BubbleGame::DrawModernHud(SDL_Renderer *rend, BubbleArray &bArray) {
         hudShownScore += std::max(1, (bArray.score - hudShownScore) / 6);
 
     const Uint64 elapsed = RunClockMs();
-    const std::string level = currentSettings.randomLevels ? "RANDOM" : std::to_string(curLevel);
+    // Random levels count up as a streak (curLevel), back to 1 at a death.
+    const std::string level = std::to_string(curLevel);
     modernui::DrawHud(rend, modernFonts, level, hudShownScore, runShots, elapsed);
 }
 
@@ -582,11 +587,11 @@ void BubbleGame::DrawModernResultCard(SDL_Renderer *rend, BubbleArray &bArray) {
     const float appear = (float)(now - modernCardStartMs) / 380.0f;
 
     modernui::Card card;
-    const std::string level = currentSettings.randomLevels ? "RANDOM" : std::to_string(curLevel);
+    const std::string level = (currentSettings.randomLevels ? "RANDOM " : "") + std::to_string(curLevel);
     if (gameWon) {
         // The level's own time and what it earned; the run's clock stays in
         // the HUD above.
-        card.title = currentSettings.randomLevels ? "LEVEL CLEARED" : "LEVEL " + level + " CLEARED";
+        card.title = (currentSettings.randomLevels ? "RANDOM " : "LEVEL ") + std::to_string(curLevel) + " CLEARED";
         card.stats[0] = {"TIME", std::to_string(levelClearMs / 1000) + "s"};
         card.stats[1] = {"TIME BONUS", "+" + modernui::FormatNumber(levelTimeBonus)};
         card.stats[2] = {"SCORE", modernui::FormatNumber(levelPoints)};
@@ -701,7 +706,7 @@ static void DrawAimGuide(SDL_Renderer* rend, const BubbleArray& bArray, bool isM
     const int ROW_SIZE = BUBBLE_SIZE * 7 / 8;
     const float speed = (float)(BUBBLE_SPEED);  // 5 pixels/step
 
-    float px = (float)bArray.curLaunchRct.x;
+    float px = (float)bArray.curLaunchRct.x + (isMini ? kMiniLaunchInset : 0);
     float py = (float)bArray.curLaunchRct.y;
     float angle = bArray.shooterSprite.angle;
     // The preview is re-simulated from scratch every frame, so it must be a pure
@@ -1435,6 +1440,12 @@ bool BubbleGame::AdvancePlaybackStep(float recordedDeltaScale, Uint32 recordedGa
 bool BubbleGame::AdvanceSimulationAtScale(float deltaScale, Uint32 gameClockMs) {
     stepDeltaScale = deltaScale;
     stepGameClockMs = gameClockMs;
+    if (lastStepClockMs == 0 || gameClockMs < lastStepClockMs) {
+        stepRealFrames = 1.0f;
+    } else {
+        stepRealFrames = std::clamp((gameClockMs - lastStepClockMs) / (1000.0f / 60.0f), 0.0f, 3.0f);
+    }
+    lastStepClockMs = gameClockMs;
     // Monotonic step index for the replay recorder -- see simStep's
     // declaration comment in bubblegame.h for why this is separate from
     // frameCount below.
@@ -2459,7 +2470,7 @@ void BubbleGame::RenderPaused() {
         modernui::Card card;
         card.title = "PAUSED";
         card.art = pausePenguin[pauseFrame];
-        card.stats[0] = {"LEVEL", currentSettings.randomLevels ? "RANDOM" : std::to_string(curLevel)};
+        card.stats[0] = {"LEVEL", (currentSettings.randomLevels ? "RANDOM " : "") + std::to_string(curLevel)};
         card.stats[1] = {"SCORE", modernui::FormatNumber(bubbleArrays[0].score)};
         card.stats[2] = {"SHOTS", modernui::FormatNumber(runShots)};
         card.statCount = 3;

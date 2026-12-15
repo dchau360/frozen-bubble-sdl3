@@ -1273,6 +1273,10 @@ void BubbleGame::NewGame(SetupSettings setup) {
     // before the first AdvanceSimulationAtScale() can mutate it. It seals any
     // recording still open from a previous round first. No-op unless a
     // recorder exists and is capturing.
+    // A round's first step counts as one frame, live and in playback alike, so
+    // stepRealFrames never carries the gap before the round into it.
+    lastStepClockMs = 0;
+    stepRealFrames = 1.0f;
     if (ReplayRecorder *recorder = ReplayRecorder::Existing()) recorder->OnRoundStart(*this);
 }
 
@@ -1526,9 +1530,10 @@ void BubbleGame::ReloadGame(int level) {
     // independent tally (mp_train in particular: the original Perl always
     // resets its score to 0 every round, being a short training drill
     // rather than campaign progress -- see new_game()'s mp_train branch).
+    // Solo random levels keep it too: they are an endless streak, the score
+    // and the level count (curLevel) running on until a death.
     bool isDefaultClassic = !currentSettings.networkGame &&
                              currentSettings.playerCount == 1 &&
-                             !currentSettings.randomLevels &&
                              !currentSettings.mpTraining;
     for (int i = 0; i < currentSettings.playerCount; i++) {
         bubbleArrays[i].malusQueue.clear();
@@ -1644,6 +1649,10 @@ void BubbleGame::ReloadGame(int level) {
     // peer-triggered transition. Same placement as NewGame()'s hook: after the
     // board is resolved, before the first step. This is the "next round
     // boundary" that seals a still-open network result tail.
+    // A round's first step counts as one frame, live and in playback alike, so
+    // stepRealFrames never carries the gap before the round into it.
+    lastStepClockMs = 0;
+    stepRealFrames = 1.0f;
     if (ReplayRecorder *recorder = ReplayRecorder::Existing()) recorder->OnRoundStart(*this);
 }
 

@@ -26,6 +26,7 @@
 #include "platform.h"
 #include "worldscores.h"
 #include "menulist.h"
+#include "localmultiplayer_settings.h"
 
 #include <fstream>
 #include <sstream>
@@ -658,8 +659,32 @@ void BubbleGame::HandlePlayerDeparture(int playerIdx) {
 
     if (connectedPlayerCount > 0) --connectedPlayerCount;
     SDL_Log("connectedPlayerCount now %d", connectedPlayerCount);
+    MigrateLeadAfterDeparture(player.playerNickname);
     ReRankNetView();
     ResolveRoundOutcome(-1, RoundWinCause::Departure, false);
+}
+
+// The room's creator generates every round's level (SyncNetworkLevel); when
+// they leave mid-match the others used to wait out the next round's sync and
+// land on the title screen. Instead the lead passes to the remaining human
+// with the lowest player id -- the original's own is_leader() rule
+// (bin/frozen-bubble), which every client applies to the same roster, so
+// they all agree without a message. Bots are skipped: they are the old
+// creator's, and leave with it.
+void BubbleGame::MigrateLeadAfterDeparture(const std::string& departedNick) {
+    if (!currentSettings.networkGame || !EffectsEnabled()) return;
+    NetworkClient* nc = NetworkClient::Instance();
+    if (!nc || departedNick.empty() || nc->RoomCreator() != departedNick) return;
+    std::string next;
+    int nextId = -1;
+    for (int i = 0; i < currentSettings.playerCount; ++i) {
+        const BubbleArray& p = bubbleArrays[i];
+        if (p.playerState == BubbleArray::PlayerState::LEFT) continue;
+        if (p.playerNickname.empty() || p.playerNickname == departedNick || p.lobbyPlayerId < 0) continue;
+        if (IsLobbyBotNick(p.playerNickname)) continue;
+        if (nextId < 0 || p.lobbyPlayerId < nextId) { nextId = p.lobbyPlayerId; next = p.playerNickname; }
+    }
+    if (!next.empty()) nc->SetRoomCreator(next);
 }
 
 void BubbleGame::ApplyPlayerLoss(BubbleArray& player) {

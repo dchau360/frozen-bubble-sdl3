@@ -34,7 +34,7 @@ struct Mode { const char* label; const char* sub; int ball; };
 constexpr Mode kModes[kBigRows] = {
     {"PLAY DEFAULT LEVELSET", "100 levels from level 1. Counts for online highscores.", 7},
     {"PICK LEVELSET AND LEVEL", "Any set, any level you have reached.", 3},
-    {"RANDOM LEVELS", "A new board every level, endless.", 4},
+    {"RANDOM LEVELS", "Endless new boards: how far can you go?", 4},
     {"MULTIPLAYER TRAINING", "Practise against the clock, attack bubbles on.", 5},
     {"HOW TO PLAY", "Aim, shoot, and the Swap pocket.", 6},
 };

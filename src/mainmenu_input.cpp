@@ -515,8 +515,21 @@ bool MainMenu::MenuEditingKey(SDL_Event *e) {
             }
 
             if (awaitKp && (showingOptPanel || showingNetSetupPanel) && e->key.key != SDLK_ESCAPE) {
+                const SDL_Keycode k = e->key.key;
+                // LEFT/RIGHT/TAB (a pad's D-pad) move focus between Yes and No;
+                // ENTER/SPACE (a pad's A) answer with the focused one. Y and N
+                // still answer straight away; any other key is No, as before.
+                if (k == SDLK_LEFT || k == SDLK_RIGHT || k == SDLK_TAB ||
+                    k == SDLK_UP || k == SDLK_DOWN) {
+                    optFocusYes = !optFocusYes;
+                    PlayMenuSFX("menu_change");
+                    return true;
+                }
                 AudioMixer::Instance()->PlaySFX("typewriter");
-                lastOptInput = e->key.key;
+                if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE)
+                    lastOptInput = optFocusYes ? SDLK_Y : SDLK_N;
+                else
+                    lastOptInput = (k == SDLK_Y) ? SDLK_Y : SDLK_N;
                 awaitKp = false;
                 return true;
             }
@@ -834,6 +847,16 @@ bool MainMenu::KeysPanelKey(SDL_Event *e) {
                         resetAllArmed = false;
                         AudioMixer::Instance()->PlaySFX("menu_change");
                         return true;
+                    } else if ((e->key.key == SDLK_LEFT || e->key.key == SDLK_RIGHT) &&
+                               (keyConfigIndex == kKeyRowSound || keyConfigIndex == kKeyRowMusic)) {
+                        AudioMixer::Instance()->StepVolume(keyConfigIndex == kKeyRowMusic, e->key.key == SDLK_RIGHT ? 1 : -1, false);
+                        return true;
+                    } else if ((e->key.key == SDLK_LEFT || e->key.key == SDLK_RIGHT) &&
+                               keyConfigIndex == kKeyRowColorBlind) {
+                        GameSettings* gs = GameSettings::Instance();
+                        gs->setColorBlind(!gs->colorBlind());
+                        AudioMixer::Instance()->PlaySFX("menu_change");
+                        return true;
                     } else if (e->key.key == SDLK_LEFT) {
                         if (keyConfigIndex == kKeyRowSpeed) {
                             // Decrease game speed
@@ -906,17 +929,19 @@ bool MainMenu::KeysPanelKey(SDL_Event *e) {
                         } else if (keyConfigIndex == kKeyRowSpeed) {
                             // Game Speed row — adjusted via LEFT/RIGHT, ENTER does nothing
                         } else if (keyConfigIndex == kKeyRowSound) {
-                            // Toggle sound on/off
                             GameSettings* gs = GameSettings::Instance();
-                            bool nowOn = !gs->soundEnabled();
-                            gs->setSoundEnabled(nowOn);
-                            if (nowOn) {
-                                AudioMixer::Instance()->MuteAll(true);
-                                AudioMixer::Instance()->PlayMusic("intro");
-                                AudioMixer::Instance()->PlaySFX("typewriter");
-                            } else {
-                                AudioMixer::Instance()->MuteAll(false);
-                            }
+                            gs->setSfxEnabled(!gs->canPlaySFX());
+                            AudioMixer::Instance()->PlaySFX("typewriter");   // heard only when just turned on
+                        } else if (keyConfigIndex == kKeyRowMusic) {
+                            GameSettings* gs = GameSettings::Instance();
+                            const bool on = !gs->canPlayMusic();
+                            gs->setMusicEnabled(on);
+                            AudioMixer::Instance()->MusicSwitched(on, false);
+                            AudioMixer::Instance()->PlaySFX("typewriter");
+                        } else if (keyConfigIndex == kKeyRowColorBlind) {
+                            GameSettings* gs = GameSettings::Instance();
+                            gs->setColorBlind(!gs->colorBlind());
+                            AudioMixer::Instance()->PlaySFX("typewriter");
                         } else if (keyConfigIndex == kKeyRowMouse) {
                             // Toggle mouse/touch aim
                             GameSettings* gs = GameSettings::Instance();
@@ -2563,3 +2588,4 @@ void MainMenu::MenuEscapeKey() {
 #endif
                     return;
 }
+

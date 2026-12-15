@@ -23,6 +23,7 @@
 #include <unistd.h>
 
 #include <glib.h>
+#include "fdlimit.h"
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
@@ -38,7 +39,7 @@ extern GList* alert_words;
 extern int interval_reregister;
 extern int max_bots;  // -b; how many BOT-registered connections may be live at once, server-wide
 
-extern int amount_talk_flood[256];
+extern int amount_talk_flood[FB_MAX_FDS];
 
 ssize_t send_line_log(int fd, char* dest_msg, char* inco_msg);
 ssize_t send_line_log_push(int fd, char* dest_msg);
@@ -60,6 +61,7 @@ int conn_recently_active(int fd);
 void create_server(int argc, char **argv);
 void register_server(int silent);
 void unregister_server(void);
+void register_server_async(void);
 void close_server(void);
 void reread(void);
 

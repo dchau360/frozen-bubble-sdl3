@@ -459,6 +459,7 @@ void MainMenu::ShowPanel(int which) {
         case 1: // random level
             showingSPPanel = false;
             showingOptPanel = awaitKp = true;
+            optFocusYes = true;
             panelText.UpdateText(const_cast<SDL_Renderer *>(renderer),
                 "Random level\n\n\nEnable chain reaction?\n\n\nY or N?:          \n", 0);
             panelText.UpdatePosition({(640/2) - (panelText.Coords()->w / 2), (480/2) - 120});

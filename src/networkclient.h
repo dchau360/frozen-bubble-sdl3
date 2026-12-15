@@ -302,6 +302,11 @@ public:
     GameRoom* GetCurrentGame() { return currentGame; }
     std::string GetPlayerNick() { return playerNick; }
     bool IsLeader();  // Are we the game creator?
+    // Hands the room's lead to `nick` mid-match, after its creator left
+    // (BubbleGame::HandlePlayerDeparture): every client picks the same
+    // player, so the next round's level comes from them.
+    void SetRoomCreator(const std::string& nick);
+    std::string RoomCreator() const { return currentGame ? currentGame->creator : std::string(); }
     unsigned char GetMyPlayerId() { return myPlayerId; }
 
     // Level synchronization for multiplayer

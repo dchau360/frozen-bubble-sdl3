@@ -206,6 +206,7 @@ std::vector<BubbleGame::GameMenuItem> BubbleGame::GameMenuItems() const {
     }
     items.push_back(GameMenuItem::Sound);
     items.push_back(GameMenuItem::Music);
+    items.push_back(GameMenuItem::ColorBlind);
     items.push_back(GameMenuItem::Controls);
     items.push_back(GameMenuItem::Quit);
     return items;
@@ -357,6 +358,10 @@ void BubbleGame::ActivateGameMenuRow(int row) {
             PlaySFX("menu_change");
             break;
         }
+        case GameMenuItem::ColorBlind:
+            gs->setColorBlind(!gs->colorBlind());
+            PlaySFX("menu_change");
+            break;
         case GameMenuItem::Controls:
             PlaySFX("menu_selected");
             gameMenuPage = GameMenuPage::Controls;
@@ -390,6 +395,18 @@ void BubbleGame::GameMenuKey(SDL_Keycode key, SDL_Scancode sc) {
             if (gameMenuPage == GameMenuPage::Confirm) {
                 gameMenuFocus = 1 - gameMenuFocus;
                 PlaySFX("menu_change");
+            } else if (gameMenuPage == GameMenuPage::Main) {
+                // LEFT/RIGHT set the SOUND and MUSIC volumes; ENTER (or a
+                // tap) still switches them, and the colour-blind switch flips.
+                const std::vector<GameMenuItem> items = GameMenuItems();
+                if (gameMenuFocus >= 0 && gameMenuFocus < (int)items.size()) {
+                    const GameMenuItem it = items[gameMenuFocus];
+                    if (it == GameMenuItem::Sound || it == GameMenuItem::Music)
+                        audMixer->StepVolume(it == GameMenuItem::Music, key == SDLK_RIGHT ? 1 : -1,
+                                             !currentSettings.networkGame);
+                    else if (it == GameMenuItem::ColorBlind)
+                        ActivateGameMenuRow(gameMenuFocus);
+                }
             }
             break;
         case SDLK_UP:
@@ -822,6 +839,8 @@ void BubbleGame::HandleInput(SDL_Event *e) {
                             // A plain retry is a continue too: the run stops
                             // counting for the highscore tables.
                             runUsedContinue = true;
+                            // A death ends a random-levels streak: back to 1.
+                            if (currentSettings.randomLevels) curLevel = 1;
                             ReloadGame(curLevel);
                         }
                     }

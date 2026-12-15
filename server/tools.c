@@ -207,8 +207,10 @@ void reregister_server_if_needed(void) {
                 l0(OUTPUT_TYPE_INFO, "Reregistering to master server");
                 last_server_register = current_time;
 #ifdef _WIN32
-                // No fork on Windows — register inline (master server re-test not supported)
-                register_server(1);
+                // No fork on Windows: register from a worker thread so the
+                // event loop keeps running (and can answer the master
+                // server's test connection) while the request is out.
+                register_server_async();
 #else
                 int pid = fork();
                 if (pid < 0) {

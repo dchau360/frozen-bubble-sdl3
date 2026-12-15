@@ -719,28 +719,52 @@ class ServerDiscordResultAlertTest(_FbServerTestBase):
             self.assertIn(b"OK_GAME_START: OK", recv_until(conn, b"OK_GAME_START:"))
         self.drain_relay()
 
-        a.sendall(b"?Fhost2\n")
-        self._report_stats(a, popped=5)
-        self.assertEqual(self.drain_relay(timeout=0.5), [],
-                         "still waiting on guest1 and guest2")
-
-        # guest1 (the middle seat, index 1) departs before ever reporting.
+        # guest1 (the middle seat, index 1) departs mid-round, before the
+        # round's 'F'. Each seat fires first, so the per-seat shot tallies
+        # have to shift with the roster: guest2's 200 popped is plausible
+        # only with its own two shots behind it (2 * 104 + 10), and would be
+        # clamped to 10 and flagged had it inherited guest1's tally of none.
+        for conn, shots in ((a, 1), (b, 0), (c, 2)):
+            for _ in range(shots):
+                conn.sendall(b"?f1.57:1\n")
+        time.sleep(0.2)
         b.close()
         self.socks.remove(b)
+        time.sleep(0.2)
+        self.drain_relay(timeout=0.3)
 
-        self._report_stats(c, popped=9)
+        a.sendall(b"?Fhost2\n")
+        self._report_stats(a, popped=5)
+        c.sendall(b"?S0:200:0:0:0:0\n")
         fired = self.drain_relay(timeout=5.0)
-        self.assertEqual(len(fired), 1,
-                         "the departed seat must not block the deferred post forever")
+        fired = [f for f in fired if f.startswith("RESULT")]
+        self.assertEqual(len(fired), 1)
         parts = fired[0].split("|", 12)
         roster = parts[5].split(",")
         self.assertEqual(roster, ["host2", "guest2"],
-                         "the departed seat is gone from the roster, not just "
-                         "silently missing its stats")
+                         "the departed seat is gone from the roster")
         popped = dict(zip(roster, parts[11].split(",")))
-        self.assertEqual(popped, {"host2": "5", "guest2": "9"},
-                         "the remaining seats' own reports must survive the "
+        self.assertEqual(popped, {"host2": "5", "guest2": "200"},
+                         "the remaining seats' own tallies must survive the "
                          "shift uncorrupted")
+
+    def test_leaving_while_the_post_waits_sends_it_with_the_leaver(self):
+        # A round's post waits for every seat's 'S'. A player leaving in that
+        # window used to drop out of it (and out of the weekly loss); now
+        # the departure sends it first, with them still in the roster.
+        a, b = self._start_two_player_game("host")
+        a.sendall(b"?Fhost\n")
+        self._report_stats(a, popped=5)
+        self.assertEqual(self.drain_relay(timeout=0.5), [], "still waiting on guest")
+        b.close()
+        self.socks.remove(b)
+        fired = [f for f in self.drain_relay(timeout=3.0) if f.startswith("RESULT")]
+        self.assertEqual(len(fired), 1)
+        parts = fired[0].split("|", 12)
+        roster = parts[5].split(",")
+        self.assertEqual(len(roster), 2, "the leaver is still in the round's roster")
+        self.assertEqual(parts[11].split(",")[0], "5")
+        self.assertEqual(parts[11].split(",")[1], "", "the leaver never reported")
 
 
 if __name__ == "__main__":

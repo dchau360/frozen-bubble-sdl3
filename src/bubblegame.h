@@ -376,7 +376,9 @@ struct BubbleArray {
     Penguin penguinSprite;
     Shooter shooterSprite;
     int playerAssigned = 0, nextBubble = 0, curLaunch = 0, leftLimit = 0, rightLimit = 0, topLimit = 0, numSeparators = 0, turnsToCompress = 9, dangerZone = 12, explodeWait = EXPLODE_FRAMEWAIT,
-        frozenWait = FROZEN_FRAMEWAIT, waitPrelight = PRELIGHT_SLOW, prelightTime = waitPrelight, framePrelight = PRELIGHT_FRAMEWAIT, hurryTimer = 0, warnTimer = 0, alertColumn = 0;
+        frozenWait = FROZEN_FRAMEWAIT, waitPrelight = PRELIGHT_SLOW, prelightTime = waitPrelight, framePrelight = PRELIGHT_FRAMEWAIT, alertColumn = 0;
+    // Counted in real 60 fps frames (BubbleGame::stepRealFrames), not steps.
+    float hurryTimer = 0, warnTimer = 0;
     int score = 0, chainLevel = 0;  // Score tracking and chain reaction multiplier
     bool shooterLeft = false, shooterRight = false, shooterCenter = false, shooterAction = false, newShoot = true, mpWinner = false, mpDone = false;
     // Snapshot of shooterLeft/Right/Center/Action (+ mouse aim) taken each
@@ -440,7 +442,10 @@ struct BubbleArray {
     int botSkill = 1;                 // index into BubbleAI::Skill
     unsigned botRng = 0;              // own stream, independent of the game's rand()
     float botTargetAngle = -1.0f;     // < 0 when it has not chosen a shot yet
-    int botThinkFrames = 0;           // deliberate pause before it commits
+    float botThinkFrames = 0;           // deliberate pause before it commits
+    // The bot's next press is the Swap button: with the pocket empty it
+    // pockets the loaded bubble, with one pocketed it fires that one.
+    bool botSwap = false;
 
     // Network game action flags (original: $actions{$player}{mp_fire} and {mp_stick})
     bool mpFirePending = false;  // Set to true when we receive 'f' message, cleared after firing
@@ -571,6 +576,9 @@ public:
     // exactly as before. See docs/REPLAY_PLAN.md's SessionMode boundary.
     enum class SessionMode { Live, Playback };
     SessionMode GetSessionMode() const { return sessionMode; }
+    // A replay's simulation rules version (replay_format.h), set by the
+    // player after RestoreRoundStart().
+    void SetPlaybackRulesVersion(int version) { playbackRulesVersion = version; }
     void SetSessionMode(SessionMode mode) { sessionMode = mode; }
     bool EffectsEnabled() const { return sessionMode == SessionMode::Live; }
 
@@ -759,7 +767,7 @@ public:
     // local player's controls stop. RESTART LEVEL, START OVER and LEAVE ask
     // first, Cancel focused. ESC still quits straight away, as it always has.
     static constexpr SDL_Rect kMenuBtnRect = {8, 8, 32, 32};
-    enum class GameMenuItem { Resume, RestartLevel, StartOver, Sound, Music, Controls, Quit };
+    enum class GameMenuItem { Resume, RestartLevel, StartOver, Sound, Music, ColorBlind, Controls, Quit };
     enum class GameMenuPage { Main, Confirm, Controls };
     std::vector<GameMenuItem> GameMenuItems() const;
     bool ShowsMenuButton() const;
@@ -1015,6 +1023,26 @@ private:
     // UI scheduling, network transport and file timestamps. See
     // docs/REPLAY_PLAN.md / docs/REPLAY_PROGRESS.md (R5b).
     Uint32 stepGameClockMs = 0;
+
+    // The real time the current step covers, in 60 fps frames, from the
+    // difference between this step's game clock and the last (clamped to
+    // 0..3, so a pause or a stalled tab cannot fire a whole timer at once).
+    // Timers that used to count steps -- the hurry timer, its warning flash,
+    // a bot's pause before it aims, exploding bubbles -- count this instead,
+    // so a 144 Hz browser and a 30 fps phone play like 60 Hz. Derived from
+    // the recorded clock, so a replay reproduces it.
+    float stepRealFrames = 1.0f;
+    Uint32 lastStepClockMs = 0;
+    // 0 in live play; a replay's simRulesVersion during playback. Below 2 the
+    // simulation keeps the old once-per-step motion (MotionRealFrames()).
+    int playbackRulesVersion = 0;
+    // Rules version 2 also fixed the mini boards' launch: from the cannon's
+    // centre (it started 8px left of it) at half speed. Older replays keep
+    // the launch they were recorded with.
+    bool MiniLaunchFixed() const { return playbackRulesVersion == 0 || playbackRulesVersion >= 2; }
+    float MotionRealFrames() const {
+        return (playbackRulesVersion != 0 && playbackRulesVersion < 2) ? -1.0f : stepRealFrames;
+    }
 
     // Race/Timed state. All of it is per-round and reset by NewGame/ReloadGame.
     //
@@ -1322,6 +1350,7 @@ private:
     int CountLivingPlayers();  // Count players still alive (original: living_players() at line 600)
     int CountLivingTeams();   // Count distinct teams with at least one alive player
     void ApplyPlayerLoss(BubbleArray& player);
+    void MigrateLeadAfterDeparture(const std::string& departedNick);
     void ResolveDangerZoneLosses();
     void ResolveRoundOutcome(
         int assertedWinnerIdx = -1,

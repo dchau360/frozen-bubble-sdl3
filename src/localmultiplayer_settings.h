@@ -125,6 +125,16 @@ inline std::string LobbyBotNick(int seatNumber, int skill) {
     return nick;
 }
 
+// Whether a nickname is one LobbyBotNick makes: "bot<N>-low|med|high".
+inline bool IsLobbyBotNick(const std::string& nick) {
+    if (nick.size() < 8 || nick.compare(0, 3, "bot") != 0) return false;
+    size_t i = 3;
+    while (i < nick.size() && nick[i] >= '0' && nick[i] <= '9') ++i;
+    if (i == 3 || i >= nick.size() || nick[i] != '-') return false;
+    const std::string skill = nick.substr(i + 1);
+    return skill == "low" || skill == "med" || skill == "high";
+}
+
 // Which team a local player slot belongs to (1-based team, 0-based slot):
 // odd slots on team 1, even on team 2. The setup panel's "Team Mode" label
 // and the teams the game actually starts with both derive from this, so the
