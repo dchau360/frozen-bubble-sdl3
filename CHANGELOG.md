@@ -1,5 +1,10 @@
 # Changelog
 
+## v2.4.169
+
+- **Steadier online connections.** The game, the online highscores and lobby bots now share one connection layer on every platform. The browser version waits for the server's greeting before counting itself connected, like the desktop and phone versions, and a connection that can't keep up is dropped cleanly instead of stalling the game.
+- **Text fields behave the same everywhere.** Lobby chat, changing your name, the server list's name, the server address, the 1-player name prompt and the account screen's code and PIN fields now share one editor. On Android, Backspace in chat and the name fields no longer gets lost and keeps erasing when held; in the browser on a phone or tablet, the prompts take the same characters as typing does and never cut a letter in half.
+
 ## v2.4.168
 
 - **Steadier, clearer aim guide.** The dotted aim line no longer shimmers or crawls while you hold still; it only moves when your aim does. The landing ghost where the shot will stop is now a bright, outlined ring that stands out on any background.
