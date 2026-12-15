@@ -490,6 +490,7 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN AND NOT ANDROID AND NOT IOS)
     add_executable(netbot-test
         tests/netbot_test.cpp
         src/netbot.cpp
+        src/linetransport.cpp
     )
     set_property(TARGET netbot-test PROPERTY CXX_STANDARD 17)
     set_property(TARGET netbot-test PROPERTY CXX_EXTENSIONS OFF)
@@ -792,6 +793,14 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN AND NOT ANDROID AND NOT IOS)
         add_test(NAME account-signin-live-test
             COMMAND account-signin-live-test $<TARGET_FILE:fb-server>)
         set_tests_properties(account-signin-live-test PROPERTIES SKIP_RETURN_CODE 77)
+        # The shared transport and a lobby bot's async join against a live
+        # fb-server.
+        add_executable(linetransport-live-test tests/linetransport_live_test.cpp)
+        target_link_libraries(linetransport-live-test PRIVATE frozen-bubble-core-test)
+        target_compile_features(linetransport-live-test PRIVATE cxx_std_17)
+        add_test(NAME linetransport-live-test
+            COMMAND linetransport-live-test $<TARGET_FILE:fb-server>)
+        set_tests_properties(linetransport-live-test PROPERTIES SKIP_RETURN_CODE 77)
         # The game's worldscores module sending a run and reading the world
         # board back from a live fb-server.
         add_executable(worldscores-live-test tests/worldscores_live_test.cpp)

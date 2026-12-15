@@ -22,12 +22,11 @@
 
 #include <deque>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
-#ifdef __WASM_PORT__
-struct BotSocketHandle;  // defined in netbot.cpp's WASM half; see friend decl below
-#endif
+#include "linetransport.h"
 
 // The id-to-nickname map the server sends when a game starts, as
 // <idByte><nick>,<idByte><nick>,... Split out from the connection so the
@@ -124,9 +123,12 @@ public:
     NetBotConnection(const NetBotConnection&) = delete;
     NetBotConnection& operator=(const NetBotConnection&) = delete;
 
-    // Connect and take a seat in `roomCreator`'s room. Blocking, but only for
-    // as long as a TCP connect to a server the host is already talking to
-    // takes. Returns false and leaves the object closed on any failure.
+    // Start connecting and take a seat in `roomCreator`'s room. Returns at
+    // once: the connect, and the NICK/BOT/JOIN queued behind it, advance in
+    // Update(). It used to block the frame for up to 3s per bot on native
+    // (name lookup plus a bounded connect). IsConnected() is true from here
+    // until the connection fails, times out or is turned away. False only
+    // if the connection could not even be started.
     bool JoinRoom(const std::string& host, int port,
                   const std::string& roomCreator, const std::string& nick);
 
@@ -137,7 +139,7 @@ public:
     // which a bot hits as soon as its board is out of the round.
     void Update();
 
-    bool IsConnected() const { return sockfd >= 0; }
+    bool IsConnected() const { return transport && !transport->IsClosed(); }
     // True once the server has told this connection its own JOIN command
     // was rejected (IsJoinRejectedReply) -- the room did not exist, was
     // full, or the nickname collided. Leave() disconnects on the same line
@@ -182,11 +184,11 @@ public:
 
 private:
     bool SendLine(const std::string& command);
-    // Reads whatever is available without blocking and splits it into lines.
-    void Drain();
     void HandleLine(const std::string& line);
 
-    int sockfd = -1;
+    std::unique_ptr<LineTransport> transport;
+    // A connect that has not opened by then is given up on.
+    unsigned connectDeadline = 0;
     int myPlayerId = 0;
     bool rejectedByServer = false;
     bool joinRejected = false;
@@ -197,24 +199,6 @@ private:
     // Default matches LocalMPBotSkillName's Med tier -- only reached if a
     // caller seats a bot without ever calling SetSkill.
     int skill = 1;
-#ifdef __WASM_PORT__
-    // Who created the room this bot is joining. Native consumes it inside
-    // JoinRoom and never needs it again; a WebSocket is asynchronous, so the
-    // JOIN command cannot go out until the socket's onopen fires -- long
-    // after JoinRoom has returned -- and the name has to live here until
-    // then. Guarded because native never reads it and would otherwise warn
-    // about an unused private field.
-    std::string roomCreator;
-    // BotSocketHandle* -- the Emscripten socket plus the back-pointer the
-    // callbacks use to reach this object. void* keeps the emscripten headers
-    // out of this file; only the WASM half of netbot.cpp casts it back.
-    void* wsHandle = nullptr;
-    // The callbacks are static members of BotSocketHandle and have to reach
-    // the private state above (send the join handshake, append to `incoming`,
-    // clear `sockfd` on close), so the struct is a friend. It is only defined
-    // in the WASM half of netbot.cpp.
-    friend struct BotSocketHandle;
-#endif
     std::string incoming;                       // partial line carry-over
     std::map<int, std::string> roster;          // player id -> nick
     std::deque<std::pair<int, std::string>> gameMessages;
