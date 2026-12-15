@@ -974,7 +974,7 @@ void MainMenu::NetSetupPanelRender() {
             showingNetSetupPanel = false;
             showingNetPanel = true;
             networkInLobby = false;
-            networkInputMode = 2; // Start with host/join choice
+            networkInputMode = kNetHostJoinChoice; // Start with host/join choice
             awaitKp = false;
             runDelay = false;
             lastOptInput = SDLK_UNKNOWN;

@@ -108,6 +108,15 @@ public:
     // landed on a real row) but does nothing further when the drift is
     // past tap-jitter range, instead of mutating that row's value.
     bool HandlePanelTap(float lx, float ly, float verticalDrift = 0.f);
+    bool HandlePanelTapRows(float lx, float ly, float verticalDrift);
+    // The modal screen over the rest, if any (TopOverlay()); while one is up
+    // it alone gets input.
+    enum class MenuOverlay {
+        None, Tournament, Weekly, Account, HowTo, SPAimPrompt, SPNamePrompt,
+        Help, Teams, Players, ReplayPlayback, Replays,
+    };
+    MenuOverlay TopOverlay() const;
+    void OverlayInput(MenuOverlay top, SDL_Event* e);
     // True when (lx, ly) sits on a row registered with splitAdjust -- a row
     // stepped by which half a second tap lands on (Game speed, Victories
     // limit, bot count, ...). A pure query, never mutating the selection: it
@@ -487,7 +496,23 @@ private:
     char networkHost[256] = "127.0.0.1";
     int networkPort = 1511;
     char networkPortText[8] = "";  // the port's digits while its field is open
-    int networkInputMode = 0; // 0 = lobby main, 1 = port input, 2 = host/join choice, 3 = join game, 4 = chat input, 5 = username input, 6 = create confirm, 11 = pre-lobby nickname
+    // What the net panel is showing or typing into. Plain ints on the wire of
+    // the code (tests set them), named here; the numbers are only ever
+    // compared with these names.
+    enum NetMode : int {
+        kNetLobby = 0,           // the lobby or a room, no field open
+        kNetHostJoinChoice = 2,  // just opened, before a server list
+        kNetJoinByCreator = 3,   // typing the name of a room's creator to join
+        kNetChat = 4,            // the expanded chat field
+        kNetRename = 5,          // the lobby's change-name field
+        kNetCreateConfirm = 6,   // "create a room?" confirmation
+        kNetLanList = 7,         // LAN server list
+        kNetManualHost = 8,      // manual entry form, host row
+        kNetManualPort = 9,      // manual entry form, port row
+        kNetPublicList = 10,     // NET GAME public server list
+        kNetNameEdit = 11,       // the server lists' Set name field
+    };
+    int networkInputMode = kNetLobby;
     bool networkFieldEditing = false; // True when keyboard is open for host/port field
     int networkManualFieldIndex = 0;  // 0=host, 1=port, 2=connect (for manual-entry form navigation)
     std::string connectErrorMsg;
@@ -502,7 +527,7 @@ private:
     char networkChatInput[256] = "";
     char networkUsername[32] = "";
     char networkPreNick[32] = "";   // Nickname set before connecting (on server selection screen)
-    int networkPreNickReturnMode = 7; // Mode to return to after editing pre-lobby nickname
+    int networkPreNickReturnMode = kNetLanList; // Mode to return to after editing pre-lobby nickname
     // The name editor was opened because the player picked a server without
     // ever having chosen a name; confirming it carries on with that connect.
     bool networkNameThenConnect = false;

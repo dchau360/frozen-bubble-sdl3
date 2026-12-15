@@ -294,7 +294,7 @@ void MainMenu::NetPanelRender() {
             // screen despite already being fully connected and named.
             StartGeoLocFetch();
             networkInLobby = true;
-            networkInputMode = 0;
+            networkInputMode = kNetLobby;
             networkGameStarting = false;
             netStartRequested = false;
             syncWaitStart = 0;
@@ -492,7 +492,7 @@ void MainMenu::NetPanelRender() {
 
     // If in lobby, use world map background; otherwise use void panel for connection screens
 
-    if (networkInLobby && netGameBackground && networkInputMode == 0) {
+    if (networkInLobby && netGameBackground && networkInputMode == kNetLobby) {
         NetPanelWorldMapRender();
         NetPanelLobbyActionsRender();
         NetPanelChatDockRender();
@@ -503,7 +503,7 @@ void MainMenu::NetPanelRender() {
     // the room's settings so the whole readable log is on screen. The action
     // list is left out rather than drawn behind -- none of it is reachable
     // while typing, and on a phone the keyboard covers the lower half anyway.
-    if (networkInLobby && netGameBackground && networkInputMode == 4) {
+    if (networkInLobby && netGameBackground && networkInputMode == kNetChat) {
         NetPanelWorldMapRender();
         NetPanelChatDockRender(true);
         return;
@@ -1645,11 +1645,11 @@ void MainMenu::NetPanelConnectionScreensRender() {
     // The two server-list screens are full-screen menulist panels, drawn
     // before the small wood popup below is ever touched -- everything past
     // this point still uses that popup, so the two are kept firmly separate.
-    if (!networkInLobby && networkInputMode == 7) {
+    if (!networkInLobby && networkInputMode == kNetLanList) {
         ServerListPanelRender(/*isLAN=*/true);
         return;
     }
-    if (!networkInLobby && networkInputMode == 10) {
+    if (!networkInLobby && networkInputMode == kNetPublicList) {
         ServerListPanelRender(/*isLAN=*/false);
         return;
     }
@@ -1659,7 +1659,7 @@ void MainMenu::NetPanelConnectionScreensRender() {
 
     char netText[512];
 
-    if (!networkInLobby && networkInputMode == 11) {
+    if (!networkInLobby && networkInputMode == kNetNameEdit) {
         // Pre-lobby nickname input screen
         SDL_Color white  = {255, 255, 255, 255};
         SDL_Color black  = {0, 0, 0, 255};
@@ -1745,7 +1745,7 @@ void MainMenu::NetPanelConnectionScreensRender() {
         }
 
         return;
-    } else if (networkInputMode == 3) {
+    } else if (networkInputMode == kNetJoinByCreator) {
         // Join game input screen
         snprintf(netText, sizeof(netText),
             "Join Game\n\n"
@@ -1754,7 +1754,7 @@ void MainMenu::NetPanelConnectionScreensRender() {
             "Press ENTER to join\n"
             "Press ESC to cancel",
             networkJoinCreator);
-    } else if (networkInputMode == 4) {
+    } else if (networkInputMode == kNetChat) {
         // Chat input screen
         snprintf(netText, sizeof(netText),
             "Send Chat Message\n\n"
@@ -1762,7 +1762,7 @@ void MainMenu::NetPanelConnectionScreensRender() {
             "Press ENTER to send\n"
             "Press ESC to cancel",
             networkChatInput);
-    } else if (networkInputMode == 5) {
+    } else if (networkInputMode == kNetRename) {
         // Username input screen
         snprintf(netText, sizeof(netText),
             "Change Username\n\n\n"
@@ -1773,7 +1773,7 @@ void MainMenu::NetPanelConnectionScreensRender() {
             "Press ESC to cancel",
             networkUsername,
             netClient->GetPlayerNick().c_str());
-    } else if (networkInputMode == 6) {
+    } else if (networkInputMode == kNetCreateConfirm) {
         // Create game confirmation screen
         snprintf(netText, sizeof(netText),
             "Create New Game\n\n\n"
@@ -2052,7 +2052,7 @@ void MainMenu::ServerListPanelRender(bool isLAN) {
     // it the "<  value  >" stepped-row look, but that also makes every tap
     // on the row send SDLK_LEFT/SDLK_RIGHT instead of SDLK_RETURN (see
     // menulist::List::End's split-rect registration) -- and neither the
-    // LAN nor Net server-list screen (networkInputMode 7/10) has a
+    // LAN nor Net server-list screen (kNetLanList / kNetPublicList) has a
     // LEFT/RIGHT handler at all, so every tap silently did nothing. A
     // literal keyboard Enter still worked, because MenuReturnKey() is
     // reached directly from a real key event and never goes through

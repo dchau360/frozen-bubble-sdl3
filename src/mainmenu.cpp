@@ -487,7 +487,7 @@ void MainMenu::ShowPanel(int which) {
             connectErrorMsg.clear();
             showingNetPanel = true;
             networkInLobby = false;
-            networkInputMode = 7; // LAN server list
+            networkInputMode = kNetLanList; // LAN server list
             // Loaded from GameSettings rather than reset to hardcoded defaults:
             // these are what the host last configured on this device (possibly
             // in an earlier session), see MainMenu::SyncRoomOptions().
@@ -506,7 +506,7 @@ void MainMenu::ShowPanel(int which) {
             connectErrorMsg.clear();
             showingNetPanel = true;
             networkInLobby = false;
-            networkInputMode = 10; // Public server list
+            networkInputMode = kNetPublicList; // Public server list
             // See the matching comment in case 4 just above.
             netRoomMouseEnabled = GameSettings::Instance()->mouseEnabled; // load persisted default
             netGameMode = ClampGameMode(GameSettings::Instance()->hostGameMode);
@@ -794,7 +794,7 @@ void MainMenu::ReturnToNetLobby() {
     FrozenBubble::Instance()->currentState = TitleScreen;
     showingNetPanel = true;
     networkInLobby = true;
-    networkInputMode = 0;
+    networkInputMode = kNetLobby;
     networkGameStarting = false;
     // The round that just ended was started by a Start press that set this
     // (mainmenu_input.cpp's kRoomStart handler) minutes ago, so leaving it
