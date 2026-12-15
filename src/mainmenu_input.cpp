@@ -53,13 +53,56 @@
 #include "mainmenu_internal.h"
 #include "textinput.h"
 
+// The screen drawn over the others, if any: these are modal, so while one is
+// up it alone takes keys, typed text and taps. One list, in one order, rather
+// than each handler checking the flags of the ones that might be over it --
+// that was how a key or a tap used to reach the screen underneath (the room's
+// A/B shortcuts under the guide, its chat lines under the guide, typed text
+// into a lobby field under the team picker).
+//
+// The order is the one the handlers always ran in: the first open one wins.
+// Two are never open at once in practice, but where they could be (the replay
+// viewer over the Replays page) the one drawn on top comes first.
+MainMenu::MenuOverlay MainMenu::TopOverlay() const {
+    if (showingTournament) return MenuOverlay::Tournament;
+    if (showingWeekly) return MenuOverlay::Weekly;
+    if (showingAccount) return MenuOverlay::Account;
+    if (showingHowTo) return MenuOverlay::HowTo;
+    if (spAimPrompt) return MenuOverlay::SPAimPrompt;
+    if (spNamePrompt) return MenuOverlay::SPNamePrompt;
+    if (showingHelpPanel) return MenuOverlay::Help;
+    if (showingTeamsPanel) return MenuOverlay::Teams;
+    if (showingPlayersPanel) return MenuOverlay::Players;
+    if (playingReplay && replayPlayer) return MenuOverlay::ReplayPlayback;
+    if (showingReplaysPanel) return MenuOverlay::Replays;
+    return MenuOverlay::None;
+}
+
+// Hands a key or typed text to the top overlay. Everything stops there,
+// whether or not the overlay had a use for it.
+void MainMenu::OverlayInput(MenuOverlay top, SDL_Event* e) {
+    switch (top) {
+    case MenuOverlay::Tournament:     TournamentPanelKey(e); break;
+    case MenuOverlay::Weekly:         WeeklyPanelKey(e); break;
+    case MenuOverlay::Account:        AccountPanelKey(e); break;
+    case MenuOverlay::HowTo:          HowToKey(e); break;
+    case MenuOverlay::SPAimPrompt:    SPAimPromptKey(e); break;
+    case MenuOverlay::SPNamePrompt:   SPNamePromptKey(e); break;
+    case MenuOverlay::Help:           if (e->type == SDL_EVENT_KEY_DOWN) HelpPanelKey(e); break;
+    case MenuOverlay::Teams:          if (e->type == SDL_EVENT_KEY_DOWN) TeamsPanelKey(e); break;
+    case MenuOverlay::Players:        if (e->type == SDL_EVENT_KEY_DOWN) PlayersPanelKey(e); break;
+    case MenuOverlay::ReplayPlayback: if (e->type == SDL_EVENT_KEY_DOWN) ReplayPlaybackKey(e); break;
+    case MenuOverlay::Replays:        if (e->type == SDL_EVENT_KEY_DOWN) ReplaysPanelKey(e); break;
+    case MenuOverlay::None: break;
+    }
+}
+
 void MainMenu::HandleInput(SDL_Event *e){
-    if (TournamentPanelKey(e)) return;
-    if (WeeklyPanelKey(e)) return;
-    if (AccountPanelKey(e)) return;
-    if (HowToKey(e)) return;
-    if (SPAimPromptKey(e)) return;
-    if (SPNamePromptKey(e)) return;
+    const MenuOverlay top = TopOverlay();
+    if (top != MenuOverlay::None) {
+        if (e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_TEXT_INPUT) OverlayInput(top, e);
+        return;
+    }
     switch(e->type) {
         case SDL_EVENT_TEXT_INPUT:
             MenuTextInputEvent(e);
@@ -77,7 +120,7 @@ void MainMenu::HandleInput(SDL_Event *e){
             // NOTE: 'T' was tried first but collides with the existing
             // chat-open hotkey (case SDLK_T below) -- C/R/J/T/U/S/P/N/M are
             // all already claimed single-letter hotkeys on this screen.
-            if (!showingTeamsPanel && showingNetPanel && networkInLobby && networkInputMode == 0 &&
+            if (!showingTeamsPanel && showingNetPanel && networkInLobby && networkInputMode == kNetLobby &&
                 selectedActionIndex != 0 && e->key.key == SDLK_A) {
                 NetworkClient* netClientT = NetworkClient::Instance();
                 GameRoom* curGameT = netClientT->GetCurrentGame();
@@ -91,32 +134,14 @@ void MainMenu::HandleInput(SDL_Event *e){
             // while the chat field has focus (selectedActionIndex 0), where it
             // is just a letter.
             if (!showingPlayersPanel && !showingTeamsPanel && showingNetPanel && networkInLobby &&
-                networkInputMode == 0 && selectedActionIndex != 0 && e->key.key == SDLK_B) {
+                networkInputMode == kNetLobby && selectedActionIndex != 0 && e->key.key == SDLK_B) {
                 OpenPlayersPanel();
                 return;
             }
 
-            // The settings guide is modal over whatever opened it, so it takes
-            // keys before every other panel -- otherwise Up/Down would scroll
-            // the page and move the room's selection underneath it at once.
-            if (HelpPanelKey(e)) break;
-
-            // The team picker is modal over the room in the same way, and for
-            // the same reason: its own Up/Down walks players and its
-            // Left/Right changes a team, both of which the room underneath
-            // would otherwise also act on. Checked after the guide so the
-            // guide still wins if it is open over this page.
-            if (TeamsPanelKey(e)) break;
-            // Report / Block page: modal over the lobby or room, same as above.
-            if (PlayersPanelKey(e)) break;
-
-            // The replay viewer and the Replays list page (mainmenu_replays.cpp)
-            // are modal over the CONTROLS & SETTINGS panel they were opened
-            // from, so they take keys before every other panel. The viewer is
-            // checked first: a replay plays on top of the list page that
-            // launched it, and both flags can be set at once.
-            if (ReplayPlaybackKey(e)) break;
-            if (ReplaysPanelKey(e)) break;
+            // The guide, the team picker, the Report / Block page and the
+            // replay screens are modal: TopOverlay() above hands them every
+            // key before any of this runs.
 
             // F1 opens the guide from either screen that has a HELP box, and
             // is also the key those boxes' tap targets send (see
@@ -126,7 +151,7 @@ void MainMenu::HandleInput(SDL_Event *e){
             // tapped, so the two cannot disagree.
             if (!showingHelpPanel && e->key.key == SDLK_F1) {
                 const bool inRoom = showingNetPanel && networkInLobby &&
-                                    networkInputMode == 0 &&
+                                    networkInputMode == kNetLobby &&
                                     NetworkClient::Instance()->GetCurrentGame() != nullptr;
                 const bool inLocalMP = showingLocalMPPanel && !runDelay;
                 if (inRoom || inLocalMP) {
@@ -163,13 +188,13 @@ void MainMenu::HandleInput(SDL_Event *e){
                     MenuReturnKey();
                     break;
                 case SDLK_C:
-                    if (showingNetPanel && networkInLobby && networkInputMode == 0) {
+                    if (showingNetPanel && networkInLobby && networkInputMode == kNetLobby) {
                         NetworkClient* netClient = NetworkClient::Instance();
                         // Accept CONNECTED or IN_LOBBY — after returning from a game state is IN_LOBBY
                         if (netClient->GetState() == CONNECTED || netClient->GetState() == IN_LOBBY) {
                             if (!netClient->GetCurrentGame()) {
                                 // Open create game confirmation screen
-                                networkInputMode = 6;
+                                networkInputMode = kNetCreateConfirm;
                                 AudioMixer::Instance()->PlaySFX("menu_selected");
                             }
                         }
@@ -182,7 +207,7 @@ void MainMenu::HandleInput(SDL_Event *e){
                     // R press. The initial fetch (ShowPanel/case 3 and case 5) was
                     // already threaded; this was the one inconsistent path. See the
                     // async networking handoff doc, stage 1d.
-                    if (showingNetPanel && !networkInLobby && networkInputMode == 7) {
+                    if (showingNetPanel && !networkInLobby && networkInputMode == kNetLanList) {
                         connectErrorMsg.clear();
                         lanMenuIndex = 0;
 #ifdef __WASM_PORT__
@@ -193,7 +218,7 @@ void MainMenu::HandleInput(SDL_Event *e){
 #endif
                         AudioMixer::Instance()->PlaySFX("menu_change");
                     }
-                    if (showingNetPanel && !networkInLobby && networkInputMode == 10) {
+                    if (showingNetPanel && !networkInLobby && networkInputMode == kNetPublicList) {
                         connectErrorMsg.clear();
                         netMenuIndex = 0;
 #ifdef __WASM_PORT__
@@ -218,7 +243,7 @@ void MainMenu::HandleInput(SDL_Event *e){
                                 }
                             } else {
                                 // No game selected, enter manual join mode
-                                networkInputMode = 3;
+                                networkInputMode = kNetJoinByCreator;
                                 networkJoinCreator[0] = '\0';
                                 menutext::Open(const_cast<SDL_Renderer*>(renderer), kNetFieldArea);
                                 SDL_Log("Enter creator name to join their game");
@@ -227,18 +252,18 @@ void MainMenu::HandleInput(SDL_Event *e){
                     }
                     break;
                 case SDLK_T:
-                    if (showingNetPanel && networkInLobby && networkInputMode == 0) {
+                    if (showingNetPanel && networkInLobby && networkInputMode == kNetLobby) {
                         // Enter chat mode
-                        networkInputMode = 4;
+                        networkInputMode = kNetChat;
                         networkChatInput[0] = '\0';
                         menutext::Open(const_cast<SDL_Renderer*>(renderer), kNetFieldArea);
                         AudioMixer::Instance()->PlaySFX("menu_selected");
                     }
                     break;
                 case SDLK_U:
-                    if (showingNetPanel && networkInLobby && networkInputMode == 0) {
+                    if (showingNetPanel && networkInLobby && networkInputMode == kNetLobby) {
                         // Enter username change mode
-                        networkInputMode = 5;
+                        networkInputMode = kNetRename;
                         networkUsername[0] = '\0';
                         menutext::Open(const_cast<SDL_Renderer*>(renderer), kNetFieldArea);
                         AudioMixer::Instance()->PlaySFX("menu_selected");
@@ -303,23 +328,23 @@ menutext::Field MainMenu::NetHostField() {
 // (mode 4), the lobby's change-name (5), the server list's name (11) and the
 // manual-entry host while its keyboard is open (8).
 bool MainMenu::ActiveNetTextField(menutext::Field& out) {
-    if (networkInputMode == 11) { out = NetNickField(); return true; }
+    if (networkInputMode == kNetNameEdit) { out = NetNickField(); return true; }
     if (!showingNetPanel) return false;
-    if (networkInLobby && networkInputMode == 4) { out = NetChatField(); return true; }
-    if (networkInLobby && networkInputMode == 5) {
+    if (networkInLobby && networkInputMode == kNetChat) { out = NetChatField(); return true; }
+    if (networkInLobby && networkInputMode == kNetRename) {
         out = {networkUsername, sizeof(networkUsername), 31, menutext::Chars::Any};
         return true;
     }
-    if (networkInLobby && networkInputMode == 3) {
+    if (networkInLobby && networkInputMode == kNetJoinByCreator) {
         out = {networkJoinCreator, sizeof(networkJoinCreator), sizeof(networkJoinCreator) - 1,
                menutext::Chars::Name};
         return true;
     }
-    if (!networkInLobby && networkInputMode == 8 && networkFieldEditing && networkManualFieldIndex == 0) {
+    if (!networkInLobby && networkInputMode == kNetManualHost && networkFieldEditing && networkManualFieldIndex == 0) {
         out = NetHostField();
         return true;
     }
-    if (!networkInLobby && networkInputMode == 9 && networkFieldEditing && networkManualFieldIndex == 1) {
+    if (!networkInLobby && networkInputMode == kNetManualPort && networkFieldEditing && networkManualFieldIndex == 1) {
         out = {networkPortText, sizeof(networkPortText), 5, menutext::Chars::Digits};
         return true;
     }
@@ -460,14 +485,14 @@ bool MainMenu::MenuEditingKey(SDL_Event *e) {
             }
 
             // Handle backspace in chat input when Chat is selected in lobby
-            if (showingNetPanel && networkInLobby && networkInputMode == 0 && selectedActionIndex == 0) {
+            if (showingNetPanel && networkInLobby && networkInputMode == kNetLobby && selectedActionIndex == 0) {
                 if (e->key.key == SDLK_BACKSPACE) {
                     BackspaceUtf8(networkChatInput);
                     return true;
                 }
             }
 
-            if (showingNetPanel && !networkInLobby && (networkInputMode == 8 || networkInputMode == 9)) {
+            if (showingNetPanel && !networkInLobby && (networkInputMode == kNetManualHost || networkInputMode == kNetManualPort)) {
                 // Manual entry form: host (index 0), port (index 1), connect (index 2)
                 if (networkFieldEditing) {
                     // Keyboard is open — handle field-specific input
@@ -477,12 +502,12 @@ bool MainMenu::MenuEditingKey(SDL_Event *e) {
                     // Not editing: UP/DOWN cycles through host, port, connect
                     if (e->key.key == SDLK_DOWN) {
                         networkManualFieldIndex = (networkManualFieldIndex + 1) % 3;
-                        networkInputMode = (networkManualFieldIndex == 1) ? 9 : 8;
+                        networkInputMode = (networkManualFieldIndex == 1) ? kNetManualPort : kNetManualHost;
                         AudioMixer::Instance()->PlaySFX("menu_change");
                         return true;
                     } else if (e->key.key == SDLK_UP) {
                         networkManualFieldIndex = (networkManualFieldIndex + 2) % 3;
-                        networkInputMode = (networkManualFieldIndex == 1) ? 9 : 8;
+                        networkInputMode = (networkManualFieldIndex == 1) ? kNetManualPort : kNetManualHost;
                         AudioMixer::Instance()->PlaySFX("menu_change");
                         return true;
                     }
@@ -531,8 +556,21 @@ bool MainMenu::HandlePanelTap(float lx, float ly, float verticalDrift) {
         if (editing) HandleInput(&ev);
         return true;
     }
-    if (playingReplay) return HandleReplayPlaybackTap(lx, ly);
-    if (showingReplaysPanel && HandleReplaysPanelTap(lx, ly)) return true;
+    // The top overlay, if any, gets the tap. Those with their own hit-tests
+    // take it outright; the rest publish tap rows (handled at the end), and
+    // nothing drawn underneath them -- the connect indicator, the chat dock,
+    // the room's rows -- may answer it meanwhile.
+    const MenuOverlay top = TopOverlay();
+    switch (top) {
+    case MenuOverlay::ReplayPlayback: return HandleReplayPlaybackTap(lx, ly);
+    case MenuOverlay::Teams:          return HandleTeamsPanelTap(lx, ly);
+    case MenuOverlay::Players:        return HandlePlayersPanelTap(lx, ly);
+    case MenuOverlay::Replays:
+        if (HandleReplaysPanelTap(lx, ly)) return true;
+        return HandlePanelTapRows(lx, ly, verticalDrift);
+    case MenuOverlay::None: break;
+    default: return HandlePanelTapRows(lx, ly, verticalDrift);
+    }
 
     // "Tap here to cancel" on the connecting indicator. Checked before the
     // server list's own rows because it is drawn over them, and because a tap
@@ -547,11 +585,6 @@ bool MainMenu::HandlePanelTap(float lx, float ly, float verticalDrift) {
         CancelPendingConnect();
         return true;
     }
-    // The team picker is drawn over the room whose rows are still registered
-    // underneath it, and hit-tests its own swatch rects instead -- first, and
-    // consuming every tap, for the same reason as the popups below.
-    if (showingTeamsPanel) return HandleTeamsPanelTap(lx, ly);
-    if (showingPlayersPanel) return HandlePlayersPanelTap(lx, ly);
     // The chat dock's REPORT / BLOCK button, and a tap on another player's
     // chat line (which opens the page on them). Rects are published by the
     // dock each frame and are empty whenever it is not drawn.
@@ -585,6 +618,11 @@ bool MainMenu::HandlePanelTap(float lx, float ly, float verticalDrift) {
         }
         return true;
     }
+    return HandlePanelTapRows(lx, ly, verticalDrift);
+}
+
+// The registered tap rows of whatever is on top (see BeginPanelTapRows).
+bool MainMenu::HandlePanelTapRows(float lx, float ly, float verticalDrift) {
     // While the key panel is waiting for a key to bind, or a text field is being
     // edited, a tap is not a row press. Consuming it here would swallow the
     // gesture that gets the player back out of that state.
@@ -959,7 +997,7 @@ bool MainMenu::KeysPanelKey(SDL_Event *e) {
 
 bool MainMenu::LobbyChatTypingKey(SDL_Event *e) {
             // Handle text input for chat when Chat is selected in lobby
-            if (showingNetPanel && networkInLobby && networkInputMode == 0 && selectedActionIndex == 0) {
+            if (showingNetPanel && networkInLobby && networkInputMode == kNetLobby && selectedActionIndex == 0) {
                 // Handle printable characters for chat input
                 SDL_Keycode key = e->key.key;
                 size_t len = strlen(networkChatInput);
@@ -1259,17 +1297,17 @@ void MainMenu::PlayMenuSFX(const char *name) {
 
 void MainMenu::MenuUpKey() {
                     // LAN menu navigation (0 = Set Name, 1 = Host, 2+ = servers)
-                    if (showingNetPanel && !networkInLobby && networkInputMode == 7) {
+                    if (showingNetPanel && !networkInLobby && networkInputMode == kNetLanList) {
                         if (lanMenuIndex > 0) { lanMenuIndex--; AudioMixer::Instance()->PlaySFX("menu_change"); }
                         return;
                     }
                     // Net game menu navigation (0 = Manual entry, 1..n = public servers, n+1 = Set Name)
-                    if (showingNetPanel && !networkInLobby && networkInputMode == 10) {
+                    if (showingNetPanel && !networkInLobby && networkInputMode == kNetPublicList) {
                         if (netMenuIndex > 0) { netMenuIndex--; AudioMixer::Instance()->PlaySFX("menu_change"); }
                         return;
                     }
                     // Handle action menu selection in network lobby
-                    if (showingNetPanel && networkInLobby && networkInputMode == 0) {
+                    if (showingNetPanel && networkInLobby && networkInputMode == kNetLobby) {
                         NetworkClient* netClient = NetworkClient::Instance();
                         if (netClient->GetState() == CONNECTED || netClient->GetState() == IN_LOBBY) {
                             GameRoom* currentGame = netClient->GetCurrentGame();
@@ -1372,13 +1410,13 @@ void MainMenu::MenuUpKey() {
 
 void MainMenu::MenuDownKey() {
                     // LAN menu navigation
-                    if (showingNetPanel && !networkInLobby && networkInputMode == 7) {
+                    if (showingNetPanel && !networkInLobby && networkInputMode == kNetLanList) {
                         const int lanMenuMax = ServerListAccountIndex(true) + 1;
                         if (lanMenuIndex < lanMenuMax - 1) { lanMenuIndex++; AudioMixer::Instance()->PlaySFX("menu_change"); }
                         return;
                     }
                     // Net game menu navigation
-                    if (showingNetPanel && !networkInLobby && networkInputMode == 10) {
+                    if (showingNetPanel && !networkInLobby && networkInputMode == kNetPublicList) {
                         // Last row is Account code (ServerListAccountIndex) --
                         // every row the screen draws, Discord included, must
                         // be reachable, or keyboard and gamepad players could
@@ -1389,7 +1427,7 @@ void MainMenu::MenuDownKey() {
                         return;
                     }
                     // Handle action menu selection in network lobby
-                    if (showingNetPanel && networkInLobby && networkInputMode == 0) {
+                    if (showingNetPanel && networkInLobby && networkInputMode == kNetLobby) {
                         NetworkClient* netClient = NetworkClient::Instance();
                         if (netClient->GetState() == CONNECTED || netClient->GetState() == IN_LOBBY) {
                             GameRoom* currentGame = netClient->GetCurrentGame();
@@ -1496,7 +1534,7 @@ void MainMenu::MenuLeftRightKey(SDL_Event *e) {
                         }
                     }
                     // Handle LEFT/RIGHT for changing settings values (when not Chat)
-                    if (showingNetPanel && networkInLobby && networkInputMode == 0 && selectedActionIndex != 0) {
+                    if (showingNetPanel && networkInLobby && networkInputMode == kNetLobby && selectedActionIndex != 0) {
                         NetworkClient* netClient = NetworkClient::Instance();
                         GameRoom* currentGame = netClient->GetCurrentGame();
                         if (currentGame && currentGame->creator != netClient->GetPlayerNick() && selectedActionIndex == kRoomTeam) {
@@ -1653,7 +1691,7 @@ void MainMenu::SubmitLobbyChatInput(NetworkClient *netClient) {
     // every Android device; once it learned to say false on a TV, it took TV
     // chat with it.
     if (networkChatInput[0] == '\0') {
-        networkInputMode = 4;
+        networkInputMode = kNetChat;
         menutext::Open(const_cast<SDL_Renderer*>(renderer), kNetFieldArea);
         AudioMixer::Instance()->PlaySFX("menu_selected");
         return;
@@ -1958,7 +1996,7 @@ void MainMenu::MenuReturnKey() {
                         ConfirmLevelPick();
                         return;
                     }
-                    if (showingNetPanel && networkInLobby && networkInputMode == 0) {
+                    if (showingNetPanel && networkInLobby && networkInputMode == kNetLobby) {
                         // Execute selected action in main lobby or game room
                         NetworkClient* netClient = NetworkClient::Instance();
                         if (netClient->GetState() == CONNECTED || netClient->GetState() == IN_LOBBY) {
@@ -2071,7 +2109,7 @@ void MainMenu::MenuReturnKey() {
                             }
                         }
                         return;
-                    } else if (showingNetPanel && networkInLobby && networkInputMode == 6) {
+                    } else if (showingNetPanel && networkInLobby && networkInputMode == kNetCreateConfirm) {
                         // Create game confirmed
                         NetworkClient* netClient = NetworkClient::Instance();
                         // Accept CONNECTED or IN_LOBBY — after returning from a game state is IN_LOBBY
@@ -2081,10 +2119,10 @@ void MainMenu::MenuReturnKey() {
                                 AudioMixer::Instance()->PlaySFX("menu_selected");
                             }
                         }
-                        networkInputMode = 0; // Back to lobby
+                        networkInputMode = kNetLobby; // Back to lobby
                         menutext::Close();
                         return;
-                    } else if (showingNetPanel && networkInLobby && networkInputMode == 5) {
+                    } else if (showingNetPanel && networkInLobby && networkInputMode == kNetRename) {
                         // Change username
                         if (strlen(networkUsername) > 0) {
                             NetworkClient* netClient = NetworkClient::Instance();
@@ -2094,29 +2132,29 @@ void MainMenu::MenuReturnKey() {
                             }
                             networkUsername[0] = '\0';
                         }
-                        networkInputMode = 0; // Back to lobby
+                        networkInputMode = kNetLobby; // Back to lobby
                         menutext::Close();
                         return;
-                    } else if (showingNetPanel && networkInLobby && networkInputMode == 4) {
+                    } else if (showingNetPanel && networkInLobby && networkInputMode == kNetChat) {
                         // Send chat message (routes slash commands through SubmitLobbyChatInput)
                         if (strlen(networkChatInput) > 0) {
                             SubmitLobbyChatInput(NetworkClient::Instance());
                         }
-                        networkInputMode = 0; // Back to lobby
+                        networkInputMode = kNetLobby; // Back to lobby
                         menutext::Close();
                         return;
-                    } else if (showingNetPanel && networkInLobby && networkInputMode == 3) {
+                    } else if (showingNetPanel && networkInLobby && networkInputMode == kNetJoinByCreator) {
                         // Join game with entered creator name
                         if (strlen(networkJoinCreator) > 0) {
                             NetworkClient* netClient = NetworkClient::Instance();
                             if (netClient->JoinGame(networkJoinCreator)) {
                                 SDL_Log("Joined game created by %s", networkJoinCreator);
                             }
-                            networkInputMode = 0; // Back to lobby
+                            networkInputMode = kNetLobby; // Back to lobby
                             menutext::Close();
                         }
                         return;
-                    } else if (showingNetPanel && !networkInLobby && networkInputMode == 11) {
+                    } else if (showingNetPanel && !networkInLobby && networkInputMode == kNetNameEdit) {
                         // Confirm pre-lobby nickname
                         if (networkNameThenConnect && networkPreNick[0] == '\0') return;
                         networkInputMode = networkPreNickReturnMode;
@@ -2131,7 +2169,7 @@ void MainMenu::MenuReturnKey() {
                         }
                         return;
                     } else if (showingNetPanel && !networkInLobby &&
-                               (networkInputMode == 8 || networkInputMode == 9)) {
+                               (networkInputMode == kNetManualHost || networkInputMode == kNetManualPort)) {
                         if (networkFieldEditing) {
                             // ENTER while keyboard open → close keyboard
                             networkFieldEditing = false;
@@ -2172,12 +2210,12 @@ void MainMenu::MenuReturnKey() {
                             return;
                         }
                     } else if (showingNetPanel && !networkInLobby &&
-                               (networkInputMode == 7 || networkInputMode == 10)) {
+                               (networkInputMode == kNetLanList || networkInputMode == kNetPublicList)) {
                         DO_CONNECT:
                         // Connect to server
                         const char* host = networkHost;
                         int port = networkPort;
-                        if (networkInputMode == 7) {
+                        if (networkInputMode == kNetLanList) {
                             if (lanMenuIndex == 0) {
                                 // "Host a server" selected
                                 if (!serverHosting) {
@@ -2221,8 +2259,8 @@ void MainMenu::MenuReturnKey() {
                                 }
 #endif
                                 networkPreNick[0] = '\0';
-                                networkPreNickReturnMode = 7;
-                                networkInputMode = 11;
+                                networkPreNickReturnMode = kNetLanList;
+                                networkInputMode = kNetNameEdit;
                                 menutext::Open(const_cast<SDL_Renderer*>(renderer), kNetFieldArea);
                                 AudioMixer::Instance()->PlaySFX("menu_selected");
                                 return;
@@ -2230,11 +2268,11 @@ void MainMenu::MenuReturnKey() {
                             host = discoveredServers[serverIdx].host.c_str();
                             port = discoveredServers[serverIdx].port;
                         }
-                        if (networkInputMode == 10) {
+                        if (networkInputMode == kNetPublicList) {
                             if (netMenuIndex == 0) {
                                 // "Manual entry" selected — show host/port form without keyboard.
                                 // Keyboard opens only when user presses SELECT on host or port field.
-                                networkInputMode = 8;
+                                networkInputMode = kNetManualHost;
                                 networkFieldEditing = false;
                                 networkManualFieldIndex = 0;
                                 menutext::Close();
@@ -2267,8 +2305,8 @@ void MainMenu::MenuReturnKey() {
                                 }
 #endif
                                 networkPreNick[0] = '\0';
-                                networkPreNickReturnMode = 10;
-                                networkInputMode = 11;
+                                networkPreNickReturnMode = kNetPublicList;
+                                networkInputMode = kNetNameEdit;
                                 menutext::Open(const_cast<SDL_Renderer*>(renderer), kNetFieldArea);
                                 AudioMixer::Instance()->PlaySFX("menu_selected");
                                 return;
@@ -2300,7 +2338,7 @@ void MainMenu::MenuReturnKey() {
                             {
                                 networkPreNickReturnMode = networkInputMode;
                                 networkNameThenConnect = true;
-                                networkInputMode = 11;
+                                networkInputMode = kNetNameEdit;
                                 menutext::Open(const_cast<SDL_Renderer*>(renderer), kNetFieldArea);
                                 AudioMixer::Instance()->PlaySFX("menu_selected");
                                 return;
@@ -2345,7 +2383,7 @@ void MainMenu::MenuReturnKey() {
                                 // completion for why this is safe to decouple.
                                 StartGeoLocFetch();
                                 networkInLobby = true;
-                                networkInputMode = 0;  // Switch to lobby mode so C/J/T/U keys work
+                                networkInputMode = kNetLobby;  // Switch to lobby mode so C/J/T/U keys work
                                 networkGameStarting = false;
                                 netStartRequested = false;
                                 syncWaitStart = 0;
@@ -2403,23 +2441,23 @@ void MainMenu::MenuEscapeKey() {
                     }
                     if (showingNetPanel) {
                         AudioMixer::Instance()->PlaySFX("cancel");
-                        if (networkInputMode == 11) {
+                        if (networkInputMode == kNetNameEdit) {
                             // Cancel pre-lobby nickname editing
                             networkInputMode = networkPreNickReturnMode;
                             networkNameThenConnect = false;
                             menutext::Close();
                             return;
-                        } else if (networkInputMode == 8 || networkInputMode == 9) {
+                        } else if (networkInputMode == kNetManualHost || networkInputMode == kNetManualPort) {
                             if (networkFieldEditing) {
                                 // ESC while keyboard is open: close keyboard, stay on form
                                 networkFieldEditing = false;
                                 menutext::Close();
                             } else {
                                 // ESC with no keyboard: back to public server list
-                                networkInputMode = 10;
+                                networkInputMode = kNetPublicList;
                             }
                             return;
-                        } else if (networkInputMode == 10) {
+                        } else if (networkInputMode == kNetPublicList) {
                             // Close net panel. Cancel first: a connect started
                             // from this list can still be in flight (async
                             // networking handoff, stage 2a-2c), and leaving it
@@ -2429,29 +2467,29 @@ void MainMenu::MenuEscapeKey() {
                             CancelPendingConnect();
                             showingNetPanel = false;
                             return;
-                        } else if (networkInputMode == 6) {
+                        } else if (networkInputMode == kNetCreateConfirm) {
                             // Cancel create game confirmation
-                            networkInputMode = 0;
+                            networkInputMode = kNetLobby;
                             return;
-                        } else if (networkInputMode == 5) {
+                        } else if (networkInputMode == kNetRename) {
                             // Cancel username input
-                            networkInputMode = 0;
+                            networkInputMode = kNetLobby;
                             networkUsername[0] = '\0';
                             menutext::Close();
                             return;
-                        } else if (networkInputMode == 4) {
+                        } else if (networkInputMode == kNetChat) {
                             // Cancel chat input
-                            networkInputMode = 0;
+                            networkInputMode = kNetLobby;
                             networkChatInput[0] = '\0';
                             menutext::Close();
                             return;
-                        } else if (networkInputMode == 3) {
+                        } else if (networkInputMode == kNetJoinByCreator) {
                             // Cancel join input
-                            networkInputMode = 0;
+                            networkInputMode = kNetLobby;
                             networkJoinCreator[0] = '\0';
                             menutext::Close();
                             return;
-                        } else if (networkInputMode == 0 && networkInLobby) {
+                        } else if (networkInputMode == kNetLobby && networkInLobby) {
                             // In lobby - check if in a game
                             NetworkClient* netClient = NetworkClient::Instance();
                             GameRoom* currentGame = netClient->GetCurrentGame();

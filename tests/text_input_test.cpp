@@ -76,6 +76,30 @@ struct MainMenuTestAccess {
         return menu.networkPortText;
     }
     static int portValue(MainMenu& menu) { return menu.networkPort; }
+    // A modal screen over the lobby's chat field: neither text nor a tap on
+    // what is drawn underneath may reach it (MainMenu::TopOverlay()).
+    static char* chatUnder(MainMenu& menu, bool help, bool teams, bool players) {
+        menu.showingLevelPanel = false;
+        menu.showingNetPanel = true;
+        menu.networkInLobby = true;
+        menu.networkInputMode = MainMenu::kNetChat;
+        menu.networkChatInput[0] = '\0';
+        menu.showingHelpPanel = help;
+        menu.showingTeamsPanel = teams;
+        menu.showingPlayersPanel = players;
+        return menu.networkChatInput;
+    }
+    static void addChatLineTap(MainMenu& menu, SDL_Rect r) {
+        menu.chatLineTaps.clear();
+        menu.chatLineTaps.push_back({r, "someone"});
+    }
+    static bool tap(MainMenu& menu, float x, float y) { return menu.HandlePanelTap(x, y, 0.f); }
+    static bool playersOpen(MainMenu& menu) { return menu.showingPlayersPanel; }
+    static void closeOverlays(MainMenu& menu) {
+        menu.showingHelpPanel = menu.showingTeamsPanel = menu.showingPlayersPanel = false;
+        menu.chatLineTaps.clear();
+        menu.networkInputMode = MainMenu::kNetLobby;
+    }
     static bool errorShown(MainMenu& menu) { return !menu.connectErrorMsg.empty(); }
     static void closeSPName(MainMenu& menu) { menu.spNamePrompt = false; }
     static char* accountPin(MainMenu& menu) {
@@ -321,6 +345,28 @@ int main() {
         backspace(*menu);
         type(*menu, "x1");
         CHECK(MainMenuTestAccess::portValue(*menu) == 7001);
+
+        // Modal screens take all input: typed text no longer reaches a lobby
+        // field under the guide, the team picker or the Report / Block page,
+        // and a tap on a chat line under the guide no longer opens the
+        // Report / Block page over it.
+        for (int which = 0; which < 3; ++which) {
+            char* under = MainMenuTestAccess::chatUnder(*menu, which == 0, which == 1, which == 2);
+            type(*menu, "leak");
+            CHECK(std::string(under).empty());
+            MainMenuTestAccess::closeOverlays(*menu);
+        }
+        MainMenuTestAccess::chatUnder(*menu, true, false, false);
+        MainMenuTestAccess::addChatLineTap(*menu, {100, 400, 200, 16});
+        MainMenuTestAccess::tap(*menu, 150, 405);
+        CHECK(!MainMenuTestAccess::playersOpen(*menu));
+        MainMenuTestAccess::closeOverlays(*menu);
+        // With nothing over the lobby the same tap still opens the page.
+        MainMenuTestAccess::chatUnder(*menu, false, false, false);
+        MainMenuTestAccess::addChatLineTap(*menu, {100, 400, 200, 16});
+        CHECK(MainMenuTestAccess::tap(*menu, 150, 405));
+        CHECK(MainMenuTestAccess::playersOpen(*menu));
+        MainMenuTestAccess::closeOverlays(*menu);
 
         // The lobby dock also supports Backspace outside its expanded editor.
         char* dock = MainMenuTestAccess::edit(*menu, 0);
