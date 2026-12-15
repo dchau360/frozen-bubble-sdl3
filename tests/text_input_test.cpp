@@ -26,6 +26,18 @@ struct MainMenuTestAccess {
         menu.spNameInput[0] = '\0';
         return menu.spNameInput;
     }
+    // The manual-entry host field with its keyboard open.
+    static char* host(MainMenu& menu) {
+        menu.showingNetPanel = true;
+        menu.networkInLobby = false;
+        menu.networkInputMode = 8;
+        menu.networkManualFieldIndex = 0;
+        menu.networkFieldEditing = true;
+        menu.connectErrorMsg = "Connection refused";
+        menu.networkHost[0] = '\0';
+        return menu.networkHost;
+    }
+    static bool errorShown(MainMenu& menu) { return !menu.connectErrorMsg.empty(); }
     static void closeSPName(MainMenu& menu) { menu.spNamePrompt = false; }
     static char* accountPin(MainMenu& menu) {
         menu.showingAccount = true;
@@ -147,6 +159,30 @@ int main() {
         backspace(*menu);
         CHECK(std::string(pin) == "1235678");
         MainMenuTestAccess::closeAccount(*menu);
+
+        // The host field takes a host or address, an IME's '\b' included,
+        // and typing clears the last connect error.
+        char* hostBuf = MainMenuTestAccess::host(*menu);
+        type(*menu, "fb.example.org:15 11");
+        CHECK(std::string(hostBuf) == "fb.example.org:1511");
+        CHECK(!MainMenuTestAccess::errorShown(*menu));
+        type(*menu, "\b\b\b\b\b");
+        CHECK(std::string(hostBuf) == "fb.example.org");
+        backspace(*menu);
+        CHECK(std::string(hostBuf) == "fb.example.or");
+
+        // A backspace an Android IME marks as a repeat still erases in chat
+        // (it used to be dropped by the repeat filter).
+        char* chatBuf = MainMenuTestAccess::edit(*menu, 4);
+        type(*menu, "hi");
+        {
+            SDL_Event event{};
+            event.type = SDL_EVENT_KEY_DOWN;
+            event.key.key = SDLK_BACKSPACE;
+            event.key.repeat = true;
+            menu->HandleInput(&event);
+        }
+        CHECK(std::string(chatBuf) == "h");
 
         // The lobby dock also supports Backspace outside its expanded editor.
         char* dock = MainMenuTestAccess::edit(*menu, 0);
