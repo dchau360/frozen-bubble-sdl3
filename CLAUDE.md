@@ -98,10 +98,9 @@ Entry point is `main()` in `src/main.cpp` which calls `FrozenBubble::Instance()-
 
 **`MainMenu`** (`src/mainmenu.h/.cpp`) — all pre-game screens including network lobby, game room, server list, key bindings panel, and settings.
 
-**`NetworkClient`** (singleton, `src/networkclient.h`) — protocol client with dual implementations:
-- Native (`networkclient.cpp`): raw TCP socket, non-blocking `recv()` polled each frame
-- WASM (`networkclient_wasm.cpp`): Emscripten WebSocket with async callbacks; requires `websockify` proxy to bridge WebSocket→TCP to `fb-server`
-- Both share the same `messageQueue`/`syncQueue` deque interface; `ProcessNetworkMessages()` in `BubbleGame` drives per-frame processing
+**`NetworkClient`** (singleton, `src/networkclient.h`) — protocol client, one implementation for every platform in `networkclient.cpp` (`networkclient_wasm.cpp` only stubs the browser-impossible static helpers: LAN discovery, latency probes, the public list):
+- The connection is a `LineTransport` (`src/linetransport.h`): a non-blocking TCP socket on native, a WebSocket on the web build (fb-server speaks WebSocket itself; nginx proxies wss:// on 443). Name lookup on a worker (IPv4 first, then IPv6), connect polled each frame, sends queued (never `SDL_Delay`-spun; a backlog past 1 MiB fails the connection), text vs binary WebSocket frames for commands vs in-game data. `NetBotConnection` and `worldscores` use the same transport, so a transport fix lands in all three. Every platform waits for `SERVER_READY` before counting itself connected, and the leader polls `LEADER_CHECK_GAME_START` on the web build too.
+- `messageQueue`/`syncQueue` deques; `ProcessNetworkMessages()` in `BubbleGame` drives per-frame processing
 - `syncQueue` stores bubble-sync messages (`b|`, `N`, `T`) separately so `SyncNetworkLevel()` can retrieve them even when they arrive before the sync call (round 2+ race fix)
 
 ### Singleton architecture

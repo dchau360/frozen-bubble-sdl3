@@ -30,7 +30,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <stdio.h>
-#include <thread>   // detached resolver worker in Connect()
+#include <thread>
 #ifdef __ANDROID__
 #include <jni.h>
 #include <SDL3/SDL_system.h>
@@ -49,47 +49,14 @@ bool IsResponseForCommand(const std::string& response, const char* command) {
 }
 }  // namespace
 
-#ifndef __WASM_PORT__
-namespace {
-// Write the whole buffer, or report failure. On Windows the socket is
-// non-blocking (see Connect), so send() may accept only part of a message.
-// This protocol is newline-framed, so a half-written line does not merely go
-// missing -- it leaves the server parsing the next one at the wrong offset.
-// Returns len, or -1.
-ssize_t SendAll(int fd, const char* data, size_t len) {
-    size_t offset = 0;
-    int stalls = 0;
-    while (offset < len) {
-        ssize_t n = send(fd, data + offset, len - offset, MSG_NOSIGNAL);
-        if (n > 0) {
-            offset += (size_t)n;
-            stalls = 0;
-            continue;
-        }
-#ifdef _WIN32
-        const bool retryable = (n < 0 && SOCK_ERRNO == WSAEWOULDBLOCK);
-#else
-        const bool retryable = (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR));
-#endif
-        // Give a briefly-full send buffer time to drain, but never spin
-        // indefinitely on a peer that has stopped reading.
-        if (!retryable || ++stalls > 500)
-            return -1;
-        SDL_Delay(1);
-    }
-    return (ssize_t)len;
-}
-}  // namespace
-
 NetworkClient::NetworkClient()
-    : sockfd(-1), state(DISCONNECTED), currentGame(nullptr), recvBufferLen(0), myPlayerId(0) {
+    : state(DISCONNECTED), currentGame(nullptr), myPlayerId(0) {
     SDL_Log("NetworkClient constructor called");
 }
 
 NetworkClient::~NetworkClient() {
     Disconnect();
 }
-#endif // __WASM_PORT__
 
 NetworkClient* NetworkClient::Instance(const char* host, int port) {
     if (ptrInstance == nullptr) {
@@ -111,18 +78,18 @@ void NetworkClient::Dispose() {
     }
 }
 
-#ifndef __WASM_PORT__
-// Kickoff only. Name lookup, the TCP connect and the SERVER_READY handshake
-// all used to run to completion right here, which meant a single ENTER on
-// "connect" could freeze the render loop for up to 8 seconds plus an
-// unbounded DNS lookup -- no repaint, no cancel, and on macOS the OS painting
-// the window as "not responding". PumpConnect() now advances the phases from
-// the main loop instead (async networking handoff, stage 2a-2c).
+// Kickoff only: the name lookup, the connect and the SERVER_READY handshake
+// all advance in PumpConnect(), once a frame, so a slow DNS server or an
+// unreachable host never freezes the render loop.
 //
 // The return value means "the attempt started", NOT "we are connected" --
 // callers decide what happened by looking at IsConnected() / IsConnecting()
-// on this and later frames. That is the contract WASM's Connect() has always
-// had, so both platforms now behave the same way here.
+// on this and later frames.
+//
+// The same on both platforms since the transport moved into LineTransport:
+// the web build used to count itself connected the moment its WebSocket
+// opened, before the server's greeting, so it never learned the server's
+// protocol minor in time to send AUTH and PLATFORM ahead of NICK.
 bool NetworkClient::Connect(const char* host, int port) {
     if (state != DISCONNECTED) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Already connected or connecting");
@@ -132,67 +99,31 @@ bool NetworkClient::Connect(const char* host, int port) {
     connectedHost = host ? host : "";
     connectedPort = port;
     readyBanner.clear();
+    pendingLeftover.clear();
 
-    socket_init();
-
-    // Name lookup goes to a detached worker: getaddrinfo() has no portable
-    // async form and no timeout of its own, so on a slow or unreachable DNS
-    // server it blocks for as long as the resolver library feels like it.
-    //
-    // The worker writes into a shared_ptr it co-owns rather than into this
-    // object. If the connection is cancelled -- or the client destroyed --
-    // while the lookup is still running, the worker finishes writing into
-    // memory that is still perfectly valid and simply no longer anybody's
-    // business; the block is freed when the last of the two owners drops it.
-    // Passing `this` instead would be a use-after-free waiting for a slow DNS
-    // server to trigger it.
-    auto resolve = std::make_shared<PendingResolve>();
-    pendingResolve = resolve;
-    const std::string hostCopy = connectedHost;
-    const int portCopy = port;
-    std::thread([resolve, hostCopy, portCopy]() {
-        struct addrinfo hints;
-        struct addrinfo* res = nullptr;
-        memset(&hints, 0, sizeof(hints));
-        hints.ai_family = AF_INET;
-        hints.ai_socktype = SOCK_STREAM;
-
-        char portStr[8];
-        snprintf(portStr, sizeof(portStr), "%d", portCopy);
-
-        bool ok = false;
-        if (getaddrinfo(hostCopy.c_str(), portStr, &hints, &res) == 0 && res) {
-            memcpy(&resolve->addr, res->ai_addr, sizeof(resolve->addr));
-            ok = true;
-        }
-        if (res) freeaddrinfo(res);
-
-        resolve->ok.store(ok);
-        // Written last, and read first on the other side: everything above
-        // happens-before the main thread's read of `addr`.
-        resolve->done.store(true);
-    }).detach();
-
-    state = RESOLVING;
-    connectPhaseDeadline = SDL_GetTicks() + kResolveTimeoutMs;
-    SDL_Log("Connecting to %s:%d (resolving)", connectedHost.c_str(), port);
+    LineTransport::Options options;
+    // Bursty traffic (level sync) arrives faster than a frame can drain it.
+    options.recvBufferBytes = 256 * 1024;
+    transport = LineTransport::Open(connectedHost, port, options);
+    if (transport->IsResolving()) {
+        state = RESOLVING;
+        connectPhaseDeadline = SDL_GetTicks() + kResolveTimeoutMs;
+    } else {
+        state = CONNECTING;
+        connectPhaseDeadline = SDL_GetTicks() + kConnectTimeoutMs;
+    }
+    SDL_Log("Connecting to %s:%d", connectedHost.c_str(), port);
     return true;
 }
 
-// Everything a failed connect has to undo, in one place. Each phase used to
-// repeat this inline and it was already inconsistent between them.
+// Everything a failed connect has to undo, in one place.
 void NetworkClient::FailConnect(const char* reason) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Connect to %s:%d failed: %s",
                  connectedHost.c_str(), connectedPort, reason);
-    if (sockfd >= 0) {
-        SOCKET_CLOSE(sockfd);
-        sockfd = -1;
-    }
-    // Dropping our reference does not disturb a resolver worker still running;
-    // it just stops us caring about the answer.
-    pendingResolve.reset();
+    transport.reset();
     connectPhaseDeadline = 0;
     readyBanner.clear();
+    pendingLeftover.clear();
     state = DISCONNECTED;
 }
 
@@ -200,147 +131,56 @@ void NetworkClient::FailConnect(const char* reason) {
 // actually being established, so it is safe to call unconditionally.
 void NetworkClient::PumpConnect() {
     if (!IsConnecting()) return;
-
-    if (connectPhaseDeadline != 0 && SDL_GetTicks() > connectPhaseDeadline) {
-        // Phrased by phase: "timed out" during AWAITING_READY means the server
-        // accepted us and then said nothing, which is a very different
-        // diagnosis from a TCP connect that never completed.
-        FailConnect(state == RESOLVING     ? "name lookup timed out"
-                    : state == CONNECTING  ? "connect timed out"
-                                           : "no SERVER_READY from server");
+    if (!transport) {
+        FailConnect("no connection");
         return;
     }
 
-    if (state == RESOLVING) {
-        if (!pendingResolve || !pendingResolve->done.load()) return;  // still looking
-        if (!pendingResolve->ok.load()) {
-            FailConnect("could not resolve host");
-            return;
-        }
+    transport->Poll();
 
-        struct sockaddr_in serverAddr = pendingResolve->addr;
-        pendingResolve.reset();
-
-        sockfd = (int)socket(AF_INET, SOCK_STREAM, 0);
-        if (sockfd == (int)INVALID_SOCKET) {
-            sockfd = -1;
-            FailConnect("could not create socket");
-            return;
-        }
-
-        // Bursty traffic (level sync) arrives faster than a frame can drain it.
-        int rcvbuf = 256 * 1024;
-        if (setsockopt(sockfd, SOL_SOCKET, SO_RCVBUF, SETSOCKOPT_OPTVAL(rcvbuf), sizeof(rcvbuf)) < 0)
-            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Failed to set SO_RCVBUF: %d", SOCK_ERRNO);
-
-        // Non-blocking before connect(), for two reasons. One: a blocking
-        // connect() to an unreachable host waits on the OS's own timeout,
-        // which is not this codebase's to choose (tens of seconds, sometimes
-        // minutes). Two: SendAll's retry loop already expects EWOULDBLOCK when
-        // the send buffer fills and a peer has stopped reading; on a blocking
-        // socket that never happens and send() simply parks in the kernel with
-        // no bound, making that retry branch dead code.
-#ifdef _WIN32
-        {
-            u_long nonblocking = 1;
-            if (ioctlsocket(sockfd, FIONBIO, &nonblocking) != 0)
-                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                             "Could not set the connection non-blocking: %d", SOCK_ERRNO);
-        }
-#else
-        {
-            int flags = fcntl(sockfd, F_GETFL, 0);
-            if (flags < 0 || fcntl(sockfd, F_SETFL, flags | O_NONBLOCK) < 0)
-                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                             "Could not set the connection non-blocking: %d", SOCK_ERRNO);
-        }
-#endif
-
-        const int result = connect(sockfd, (struct sockaddr*)&serverAddr, sizeof(serverAddr));
-#ifdef _WIN32
-        const bool pending = (result < 0 && SOCK_ERRNO == WSAEWOULDBLOCK);
-#else
-        const bool pending = (result < 0 && (errno == EINPROGRESS || errno == EWOULDBLOCK));
-#endif
-        if (result < 0 && !pending) {
-            FailConnect("connect refused");
-            return;
-        }
-
-        if (result == 0) {
-            // Completed immediately -- normal on loopback.
-            state = AWAITING_READY;
-            connectPhaseDeadline = SDL_GetTicks() + kServerReadyTimeoutMs;
-            return;
-        }
-
+    if (state == RESOLVING && !transport->IsResolving()) {
         state = CONNECTING;
         connectPhaseDeadline = SDL_GetTicks() + kConnectTimeoutMs;
-        return;
     }
-
-    if (state == CONNECTING) {
-        // Poll, never wait: a zero timeout makes this a question about right
-        // now rather than a place the frame can get stuck.
-        fd_set wfds;
-        FD_ZERO(&wfds);
-        FD_SET(sockfd, &wfds);
-        struct timeval noWait{0, 0};
-        if (select(sockfd + 1, nullptr, &wfds, nullptr, &noWait) <= 0) return;  // still in flight
-
-        // Writability only says the attempt finished, not that it succeeded --
-        // a refused connection also completes and also becomes writable, so
-        // SO_ERROR is what actually distinguishes them. Treating writability
-        // alone as success is what used to list dead servers as online.
-        int soErr = 0;
-        socklen_t soErrLen = sizeof(soErr);
-#ifdef _WIN32
-        char* soErrPtr = reinterpret_cast<char*>(&soErr);
-#else
-        void* soErrPtr = &soErr;
-#endif
-        if (getsockopt(sockfd, SOL_SOCKET, SO_ERROR, soErrPtr, &soErrLen) != 0 || soErr != 0) {
-            FailConnect("connection refused or reset");
-            return;
-        }
-
+    if (state == CONNECTING && transport->IsOpen()) {
         state = AWAITING_READY;
         connectPhaseDeadline = SDL_GetTicks() + kServerReadyTimeoutMs;
+    }
+
+    if (state == AWAITING_READY) {
+        // Accumulated across reads, and across frames. The banner is one
+        // short line, so on loopback it arrives whole -- but a real network,
+        // a proxy or a WebSocket bridge can split it anywhere. Covered by
+        // tests/fake_server.h's Banner::Split, which splits mid-token.
+        std::string& in = transport->Inbound();
+        readyBanner += in;
+        in.clear();
+        // A peer that streams bytes forever without greeting must not grow
+        // this without bound. Keep a trailing window so a token straddling
+        // the boundary still matches.
+        if (readyBanner.find("SERVER_READY") == std::string::npos && readyBanner.size() > 8192)
+            readyBanner.erase(0, readyBanner.size() - 1024);
+    }
+
+    const bool greeted = state == AWAITING_READY &&
+                         readyBanner.find("SERVER_READY") != std::string::npos;
+    if (!greeted) {
+        if (transport->IsClosed()) {
+            const std::string why = transport->Error();
+            FailConnect(state == AWAITING_READY ? "server closed the connection during handshake"
+                                                : why.c_str());
+            return;
+        }
+        if (connectPhaseDeadline != 0 && SDL_GetTicks() > connectPhaseDeadline) {
+            // Phrased by phase: "timed out" during AWAITING_READY means the
+            // server accepted us and then said nothing, which is a very
+            // different diagnosis from a connect that never completed.
+            FailConnect(state == RESOLVING     ? "name lookup timed out"
+                        : state == CONNECTING  ? "connect timed out"
+                                               : "no SERVER_READY from server");
+        }
         return;
     }
-
-    // AWAITING_READY: drain whatever has arrived and look for the banner.
-    char buffer[BUFFER_SIZE];
-    for (;;) {
-        const ssize_t received = recv(sockfd, buffer, sizeof(buffer) - 1, MSG_DONTWAIT);
-        if (received == 0) {
-            FailConnect("server closed the connection during handshake");
-            return;
-        }
-        if (received < 0) {
-            if (SOCK_WOULD_BLOCK(SOCK_ERRNO)) break;  // nothing more this frame
-            FailConnect("receive error during handshake");
-            return;
-        }
-
-        // Accumulated across reads, and across frames. The banner is one short
-        // line, so on loopback it arrives whole and any per-read parsing looks
-        // correct -- but a real network, a proxy or a WebSocket bridge can
-        // split it anywhere, and then a per-read parser sees neither half
-        // contain SERVER_READY and declares a working server unreachable.
-        // Covered by tests/fake_server.h's Banner::Split, which splits
-        // mid-token precisely because a token-boundary split would not catch
-        // it.
-        readyBanner.append(buffer, (size_t)received);
-        if (readyBanner.find("SERVER_READY") != std::string::npos) break;
-
-        // A peer that streams bytes forever without greeting must not grow
-        // this without bound. Keep a trailing window so a token straddling the
-        // boundary still matches.
-        if (readyBanner.size() > 8192) readyBanner.erase(0, readyBanner.size() - 1024);
-    }
-
-    if (readyBanner.find("SERVER_READY") == std::string::npos) return;  // keep waiting
 
     // Whatever followed the banner belongs to the ordinary message stream, not
     // to the handshake: the server pipelines its first push messages right
@@ -348,11 +188,7 @@ void NetworkClient::PumpConnect() {
     // Hand it to the buffered reader instead of dropping it.
     const size_t bannerEnd = readyBanner.find('\n');
     if (bannerEnd != std::string::npos && bannerEnd + 1 < readyBanner.size()) {
-        const std::string leftover = readyBanner.substr(bannerEnd + 1);
-        if (leftover.size() < RECV_BUFFER_SIZE) {
-            memcpy(recvBuffer, leftover.data(), leftover.size());
-            recvBufferLen = (int)leftover.size();
-        }
+        pendingLeftover = readyBanner.substr(bannerEnd + 1);
     }
     // The banner never reaches ParseMessage, so learn the server's minor from
     // it here. Without this, serverProtoMinor stayed unknown until the reply
@@ -374,15 +210,14 @@ void NetworkClient::PumpConnect() {
         MaybeSendPlatform();
     }
 }
-#endif // __WASM_PORT__ (Connect)
 
-#ifndef __WASM_PORT__
 void NetworkClient::Disconnect() {
-    SDL_Log("!!! DISCONNECT CALLED - State was: %d, sockfd: %d", state, sockfd);
-    if (sockfd >= 0) {
-        SOCKET_CLOSE(sockfd);
-        sockfd = -1;
-    }
+    SDL_Log("!!! DISCONNECT CALLED - State was: %d", state);
+    // Destroying the transport closes the socket. A name lookup still running
+    // keeps writing into a block it co-owns and is simply ignored; a
+    // WebSocket's callbacks are detached before it is freed. This is also the
+    // ESC-cancel path for a connect in progress.
+    transport.reset();
     state = DISCONNECTED;
     // Re-learned from the next server's own lines: the next connection may be
     // to a different server on a different protocol minor, and carrying this
@@ -409,6 +244,7 @@ void NetworkClient::Disconnect() {
     // and a buffer left full stayed full, carrying the deaf state across the
     // reconnect that was supposed to clear it.
     recvBufferLen = 0;
+    pendingLeftover.clear();
     // A NICK/CREATE/JOIN in flight when the connection drops must not stay
     // "pending" into the next connection -- the wire protocol carries no
     // request id, so a stale pending flag would misattribute the new
@@ -420,12 +256,6 @@ void NetworkClient::Disconnect() {
     pendingNick = false;
     pendingCreate = false;
     pendingJoin = false;
-    // Abandon any connection attempt still in flight (async networking
-    // handoff, stage 2a-2c). Dropping our reference to the resolve slot does
-    // not disturb a worker still running in it -- the worker co-owns the
-    // block, so it writes its answer into memory that stays valid and simply
-    // stops being anybody's business. This is also the ESC-cancel path.
-    pendingResolve.reset();
     connectPhaseDeadline = 0;
     readyBanner.clear();
     // Likewise abandon a game start still being polled for (stage 3a) -- with
@@ -438,7 +268,7 @@ void NetworkClient::Disconnect() {
 }
 
 bool NetworkClient::SendCommand(const char* command) {
-    if (state == DISCONNECTED || sockfd < 0) {
+    if (state == DISCONNECTED || !transport) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Not connected to server");
         return false;
     }
@@ -446,9 +276,14 @@ bool NetworkClient::SendCommand(const char* command) {
     char buffer[BUFFER_SIZE];
     snprintf(buffer, sizeof(buffer), "FB/%d.%d %s\n", PROTO_MAJOR, PROTO_MINOR, command);
 
-    ssize_t sent = SendAll(sockfd, buffer, strlen(buffer));
-    if (sent < 0) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Failed to send command: %s", strerror(errno));
+    // Queued and written as the socket accepts it; never waits. A server
+    // that stopped reading long enough to back the queue up closes the
+    // connection instead of stalling the frame (this used to spin for up to
+    // half a second).
+    transport->SendText(buffer);
+    if (transport->IsClosed()) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Failed to send command: %s",
+                     transport->Error().c_str());
         Disconnect();
         return false;
     }
@@ -471,7 +306,6 @@ bool NetworkClient::SendCommand(const char* command) {
     // synchronously before they returned.
     return true;
 }
-#endif // __WASM_PORT__ (Disconnect, SendCommand)
 
 bool NetworkClient::SendNick(const char* nickname) {
     // Fire-and-forget on both platforms (async networking handoff, stage 1b).
@@ -775,7 +609,6 @@ bool NetworkClient::SendOptions(bool chainReaction, bool continueWhenLeave, bool
     return SendCommand(cmd.c_str());
 }
 
-#ifndef __WASM_PORT__
 bool NetworkClient::SendGameData(const char* data) {
 #ifdef FROZEN_BUBBLE_TEST_ACCESS
     ++testGameDataSendCount;
@@ -783,7 +616,7 @@ bool NetworkClient::SendGameData(const char* data) {
 #endif
     // Game messages use binary protocol: {myid byte}{data}\n
     // NOT the FB/1.2 prefix format!
-    if (state != IN_GAME || sockfd < 0) {
+    if (state != IN_GAME || !transport) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Not in game or not connected");
         return false;
     }
@@ -815,15 +648,15 @@ bool NetworkClient::SendGameData(const char* data) {
                 (int)myPlayerId, data, len, msgLen);
     }
 
-    ssize_t sent = SendAll(sockfd, buffer, len);
-    if (sent < 0) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Failed to send game data: %s", strerror(errno));
+    // A binary frame on the web build: that is what routes it to the server's
+    // process_msg_prio instead of process_msg, which would expect the
+    // "FB/1.3 " prefix game messages deliberately do not carry.
+    transport->SendBinary(std::string(buffer, len));
+    if (transport->IsClosed()) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Failed to send game data: %s",
+                     transport->Error().c_str());
         Disconnect();
         return false;
-    }
-
-    if (sent != (ssize_t)len) {
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Partial send: %zd of %zu bytes", sent, len);
     }
 
     if (!isPing) {
@@ -831,7 +664,6 @@ bool NetworkClient::SendGameData(const char* data) {
     }
     return true;
 }
-#endif // __WASM_PORT__ (SendGameData)
 
 bool NetworkClient::RequestList() {
     return SendCommand("LIST");
@@ -1053,84 +885,80 @@ void NetworkClient::AddStatusMessage(const std::string& message) {
     }
 }
 
-#ifndef __WASM_PORT__
 void NetworkClient::Update() {
-    // Advance a connection that is still being established. This has to come
-    // before the guard below, not after: while RESOLVING there is no socket
-    // yet (sockfd is -1), so the guard would return before the state machine
-    // ever ran and the connection would never progress past its first phase.
+    // Advance a connection that is still being established. Before the guard
+    // below: while connecting, the state machine is the only thing to run.
     PumpConnect();
 
-    if (state == DISCONNECTED || sockfd < 0) return;
-    // Nothing below applies until the handshake is done -- and reading from
-    // the socket during AWAITING_READY would steal the banner bytes out from
-    // under PumpConnect().
+    if (state == DISCONNECTED || !transport) return;
+    // Nothing below applies until the handshake is done -- reading during
+    // AWAITING_READY would steal the banner bytes from PumpConnect().
     if (IsConnecting()) return;
 
-    // Read all available data to prevent socket buffer from filling up
-    // The server will disconnect us if it can't send (buffer full)
-    // Keep reading until EWOULDBLOCK (no more data available)
-    int readsThisFrame = 0;
-    while (readsThisFrame < 100) {  // Safety limit
-        if (!ProcessIncomingData()) {
-            break;  // No more data available
-        }
-        readsThisFrame++;
-    }
-    if (readsThisFrame > 10) {
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                    "Read %d packets in one frame; network buffer was filling up", readsThisFrame);
-    }
+    ProcessIncomingData();
+    if (state == DISCONNECTED || !transport) return;
 
     // After the reads, so a LEADER_CHECK_GAME_START answer that arrived this
     // frame is acted on before we decide whether to send another poll.
     PumpGameStart();
 }
 
-bool NetworkClient::ProcessIncomingData() {
-    char tempBuffer[BUFFER_SIZE];
-    ssize_t received = recv(sockfd, tempBuffer, sizeof(tempBuffer) - 1, MSG_DONTWAIT);
-
-    if (received < 0) {
-        int sockerr = SOCK_ERRNO;
-        if (!SOCK_WOULD_BLOCK(sockerr)) {
-            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Receive error: %d", sockerr);
-            Disconnect();
+// Moves bytes into recvBuffer and hands every complete line on. False when
+// there is no room for any of them: a line this long with no newline is not
+// something this protocol produces, so the caller drops the connection, as
+// the server does for the same condition.
+bool NetworkClient::AppendReceived(std::string& bytes) {
+    while (!bytes.empty()) {
+        const size_t room = (size_t)(RECV_BUFFER_SIZE - 1 - recvBufferLen);
+        if (room == 0) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "Receive buffer overflowed with no complete line (%d bytes); disconnecting",
+                         recvBufferLen);
+            return false;
         }
-        return false;  // No data available
-    }
-
-    if (received == 0) {
-        SDL_Log("Server closed connection");
-        Disconnect();
-        return false;
-    }
-
-    // Append to buffer (don't null-terminate yet for binary data)
-    if (recvBufferLen + received >= RECV_BUFFER_SIZE) {
-        // Every statement that shrinks recvBufferLen lives inside the append
-        // branch below, so without this the full state was absorbing: once the
-        // buffer filled, the connection was deaf for the rest of its life and
-        // every later read was silently discarded -- the lobby stopped updating
-        // and, in game, peer frames vanished while boards quietly diverged.
-        // A line this long with no newline in it is not something this protocol
-        // produces, so treat it the way the server treats the same condition and
-        // drop the connection rather than pretending to be connected.
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "Receive buffer overflowed with no complete line (%d + %d >= %d); disconnecting",
-                     recvBufferLen, (int)received, RECV_BUFFER_SIZE);
-        Disconnect();
-        return false;
-    }
-    {
-        memcpy(recvBuffer + recvBufferLen, tempBuffer, received);
-        recvBufferLen += received;
-
+        const size_t n = std::min(room, bytes.size());
+        memcpy(recvBuffer + recvBufferLen, bytes.data(), n);
+        recvBufferLen += (int)n;
+        bytes.erase(0, n);
         ConsumeIncomingLines();
+        // A line can end the connection (a kick that disconnects).
+        if (state == DISCONNECTED) {
+            bytes.clear();
+            return true;
+        }
     }
-    return true;  // Successfully read and processed data
+    return true;
 }
-#endif // __WASM_PORT__ (Update, ProcessIncomingData)
+
+bool NetworkClient::ProcessIncomingData() {
+    if (!transport) return false;
+    // Whatever the server pipelined right behind its greeting goes first.
+    if (!pendingLeftover.empty()) {
+        std::string leftover;
+        leftover.swap(pendingLeftover);
+        if (!AppendReceived(leftover)) {
+            Disconnect();
+            return false;
+        }
+        if (!transport) return false;
+    }
+    transport->Poll();
+    std::string in;
+    in.swap(transport->Inbound());
+    const bool gotData = !in.empty();
+    if (!AppendReceived(in)) {
+        Disconnect();
+        return false;
+    }
+    // Handled after the bytes that came before it: the server's last words
+    // (a kick, an error) are still read.
+    if (transport && transport->IsClosed()) {
+        SDL_Log("Server closed connection: %s", transport->Error().c_str());
+        Disconnect();
+        return false;
+    }
+    return gotData;
+}
 
 bool NetworkClient::TournamentCommand(const std::string& operation) {
     tournamentError.clear();
@@ -1268,7 +1096,6 @@ void NetworkClient::HandleServerResponse(const std::string& response) {
         return;
     }
 
-#ifndef __WASM_PORT__
     // The leader's game-start poll (stage 3a). This has to be matched before
     // the generic "OK" handling below, because that handling attributes a bare
     // OK to whichever of pendingNick/pendingCreate/pendingJoin is set -- and
@@ -1289,7 +1116,6 @@ void NetworkClient::HandleServerResponse(const std::string& response) {
         }
         return;
     }
-#endif
 
     // Handle other responses. The server echoes the command name in every
     // reply (`FB/1.3 CREATE: OK`, for example), so a successful unrelated
@@ -1487,15 +1313,11 @@ void NetworkClient::HandlePushMessage(const std::string& pushMsg) {
             for (const auto& name : {a.nickA, a.nickB}) { NetworkPlayer p{}; p.nick = name; currentGame->players.push_back(p); }
             state = IN_LOBBY;
             messageQueue.clear(); syncQueue.clear(); playerIdToNick.clear();
-#ifndef __WASM_PORT__
             pendingGameStart = false;
-#endif
         } else if (a.returned && !previous.returned) {
             state = IN_LOBBY;
             delete currentGame; currentGame = nullptr;
-#ifndef __WASM_PORT__
             pendingGameStart = false;
-#endif
             messageQueue.clear(); syncQueue.clear(); playerIdToNick.clear();
         }
         return;
@@ -1748,7 +1570,6 @@ void NetworkClient::HandlePushMessage(const std::string& pushMsg) {
         // Original Perl: leader must poll LEADER_CHECK_GAME_START until all others send OK_GAME_START,
         // then leader sends OK_GAME_START last. Non-leaders just send OK_GAME_START immediately.
         // This ensures all players are in prio mode before the leader starts sending sync messages.
-#ifndef __WASM_PORT__
         if (IsLeader()) {
             // Kick off the poll and get out of this push handler. It used to
             // run right here as a blocking loop -- 50 attempts of up to 200ms
@@ -1768,7 +1589,6 @@ void NetworkClient::HandlePushMessage(const std::string& pushMsg) {
             gameStartNextPollMs = 0;  // poll on the very next pump
             return;                   // OK_GAME_START waits for FinishGameStart()
         }
-#endif // __WASM_PORT__ (LEADER_CHECK_GAME_START TCP poll)
 
         // Non-leaders acknowledge immediately -- they have nobody to wait for.
         SDL_Log("Sending OK_GAME_START acknowledgement (state is still %d)...", state);
@@ -1781,7 +1601,6 @@ void NetworkClient::HandlePushMessage(const std::string& pushMsg) {
     }
 }
 
-#ifndef __WASM_PORT__
 void NetworkClient::PumpGameStart() {
     if (!pendingGameStart) return;
 
@@ -1797,9 +1616,7 @@ void NetworkClient::PumpGameStart() {
     }
 
     if (now >= gameStartNextPollMs) {
-        char buf[BUFFER_SIZE];
-        snprintf(buf, sizeof(buf), "FB/%d.%d LEADER_CHECK_GAME_START\n", PROTO_MAJOR, PROTO_MINOR);
-        SendAll(sockfd, buf, strlen(buf));
+        SendCommand("LEADER_CHECK_GAME_START");
         // Same 100ms cadence the old loop used between attempts.
         gameStartNextPollMs = now + 100;
     }
@@ -1817,7 +1634,6 @@ void NetworkClient::FinishGameStart() {
     SDL_Log("Setting state to IN_GAME (myPlayerId=%d)", (int)myPlayerId);
     state = IN_GAME;
 }
-#endif
 
 // Splits one LIST roster entry into its parts. The entry is a nick followed by
 // up to two optional trailing pieces: the geolocation the player's own client
