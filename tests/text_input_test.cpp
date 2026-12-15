@@ -3,6 +3,7 @@
 #include "bubblegame.h"
 #include "mainmenu.h"
 #include "menutextinput.h"
+#include <SDL3_image/SDL_image.h>
 #include "platform.h"
 
 #include <cstdio>
@@ -39,12 +40,25 @@ struct MainMenuTestAccess {
     }
     static std::string& level(MainMenu& menu) {
         menu.showingNetPanel = false;
+        menu.networkFieldEditing = false;
         menu.showingLevelPanel = true;
         menu.runDelay = false;
         menu.levelInput.clear();
         return menu.levelInput;
     }
     static void closeLevel(MainMenu& menu) { menu.showingLevelPanel = false; }
+    // Draws the level panel (registering its buttons) and taps at x,y,
+    // feeding back the key the tap pushes, as the event loop would.
+    static void tapLevel(MainMenu& menu, float x, float y) {
+        menu.LevelPanelRender();
+        CHECK(menu.HandlePanelTap(x, y, 0.f));
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev))
+            if (ev.type == SDL_EVENT_KEY_DOWN) menu.HandleInput(&ev);
+    }
+    static void drawLevel(MainMenu& menu) { menu.LevelPanelRender(); }
+    static bool levelStarting(MainMenu& menu) { return menu.runDelay; }
+    static int pickedLevel(MainMenu& menu) { return menu.pickedStartLevel; }
     static char* joinCreator(MainMenu& menu) {
         menu.showingNetPanel = true;
         menu.networkInLobby = true;
@@ -119,7 +133,7 @@ int main() {
     SDL_Init(SDL_INIT_VIDEO);
     TTF_Init();
     InitDataDir();
-    SDL_Window* window = SDL_CreateWindow("text-input-test", 64, 64, SDL_WINDOW_HIDDEN);
+    SDL_Window* window = SDL_CreateWindow("text-input-test", 640, 480, SDL_WINDOW_HIDDEN);
     SDL_Renderer* renderer = window ? SDL_CreateRenderer(window, nullptr) : nullptr;
     if (!renderer) return 1;
     {
@@ -246,6 +260,46 @@ int main() {
         backspace(*menu);
         CHECK(level == "13");
         MainMenuTestAccess::closeLevel(*menu);
+
+        // Its buttons and their keys: UP/DOWN 10, LEFT/RIGHT 1, within 1-100,
+        // and every button acts on the first tap (a touch screen has no other
+        // way to pick a level; a tap anywhere used to just start level 1).
+        {
+            std::string& lv = MainMenuTestAccess::level(*menu);
+            press(*menu, SDLK_UP);
+            CHECK(lv == "11");
+            press(*menu, SDLK_LEFT);
+            CHECK(lv == "10");
+            press(*menu, SDLK_DOWN);
+            press(*menu, SDLK_DOWN);
+            CHECK(lv == "1");
+            lv = "95";
+            press(*menu, SDLK_UP);
+            CHECK(lv == "100");
+            SDL_Event drain;
+            while (SDL_PollEvent(&drain)) {}
+            lv = "20";
+            MainMenuTestAccess::tapLevel(*menu, 425, 308);  // +10
+            CHECK(lv == "30");
+            MainMenuTestAccess::tapLevel(*menu, 285, 308);  // -1
+            CHECK(lv == "29");
+            CHECK(!MainMenuTestAccess::levelStarting(*menu));
+            MainMenuTestAccess::tapLevel(*menu, 320, 352);  // START
+            CHECK(MainMenuTestAccess::levelStarting(*menu));
+            CHECK(MainMenuTestAccess::pickedLevel(*menu) == 29);
+            // FB_DUMP_DIR=<dir> saves the panel as level-panel.png to look at.
+            if (const char* dir = SDL_getenv("FB_DUMP_DIR")) {
+                SDL_Renderer* rend = renderer;
+                SDL_SetRenderDrawColor(rend, 40, 40, 60, 255);
+                SDL_RenderClear(rend);
+                MainMenuTestAccess::drawLevel(*menu);
+                if (SDL_Surface* sfc = SDL_RenderReadPixels(rend, nullptr)) {
+                    IMG_SavePNG(sfc, (std::string(dir) + "/level-panel.png").c_str());
+                    SDL_DestroySurface(sfc);
+                }
+            }
+            MainMenuTestAccess::closeLevel(*menu);
+        }
 
         // Join by creator: a name, typed or keyed (it used to take keys only,
         // so a soft keyboard could not type into it).
