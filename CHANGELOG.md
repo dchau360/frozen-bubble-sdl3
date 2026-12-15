@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.4.166
+
+- **The clock stops on a cleared level (1-player).** The run's TIME used to keep counting while the level-cleared card was up, so the time saved with your highscores included however long you took to move on. Now it stops when you clear a level and carries on from the same figure when the next one starts.
+
 ## v2.4.165
 
 - **An ad every ten levels (Android, 1-player).** Moving on from the cleared card of level 10, 20, 30 and so on now shows an ad, as Continue already did. Still never more than one every three minutes, never in online, local or training games, and buying ad removal still turns them off. The privacy policy says so.
