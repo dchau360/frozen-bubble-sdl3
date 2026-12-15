@@ -417,8 +417,9 @@ void BubbleGame::ProcessMalusQueue(BubbleArray &bArray, int currentFrame) {
     }
 
     // Send ALL 'm' messages (original line 2255-2256)
-    // Only local player (array 0) sends messages, and only in a live session.
-    if (bArray.playerAssigned == 0 && EffectsEnabled()) {
+    // Only boards owned by this client (local player or hosted bots) send messages,
+    // and only in a live session.
+    if (currentSettings.networkGame && OwnsArray(bArray) && EffectsEnabled()) {
         NetworkClient* netClient = NetworkClient::Instance();
         if (netClient && netClient->IsConnected()) {
             for (const auto &malus : newMalusBubbles) {
@@ -427,7 +428,7 @@ void BubbleGame::ProcessMalusQueue(BubbleArray &bArray, int currentFrame) {
                          malus.bubbleId, malus.cx, malus.cy, malus.stickY);
                 SDL_Log("Sending malus bubble: color=%d cx=%d cy=%d stickY=%d",
                         malus.bubbleId, malus.cx, malus.cy, malus.stickY);
-                netClient->SendGameData(mMsg);
+                SendGameDataFor(bArray, mMsg);
             }
         }
     }

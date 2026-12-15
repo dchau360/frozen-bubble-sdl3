@@ -248,6 +248,7 @@ BubbleGame::~BubbleGame() {
     CloseControllers();
     SDL_DestroyTexture(background);
     SDL_DestroyTexture(pauseBackground);
+    SDL_DestroyTexture(prePauseBackground);
     for (int i = 0; i < BUBBLE_STYLES; i++)  {
         SDL_DestroyTexture(imgBubbles[i]);
         SDL_DestroyTexture(imgColorblindBubbles[i]);
@@ -257,6 +258,38 @@ BubbleGame::~BubbleGame() {
         SDL_DestroyTexture(imgModernColorblindBubbles[i]);
         SDL_DestroyTexture(imgModernMiniBubbles[i]);
         SDL_DestroyTexture(imgModernMiniColorblindBubbles[i]);
+    }
+    for (int i = 0; i <= BUBBLE_STICKFC; i++) {
+        SDL_DestroyTexture(imgBubbleStick[i]);
+        SDL_DestroyTexture(imgMiniBubbleStick[i]);
+    }
+    SDL_DestroyTexture(imgBubbleFrozen);
+    SDL_DestroyTexture(imgMiniBubbleFrozen);
+    SDL_DestroyTexture(imgBubblePrelight);
+    SDL_DestroyTexture(imgMiniBubblePrelight);
+    for (int i = 0; i < 35; i++) {
+        SDL_DestroyTexture(pausePenguin[i]);
+    }
+    for (int i = 0; i < 2; i++) {
+        SDL_DestroyTexture(dotTexture[i]);
+        SDL_DestroyTexture(soloStatePanels[i]);
+        SDL_DestroyTexture(multiStatePanels[i]);
+    }
+    SDL_DestroyTexture(shooterTexture);
+    SDL_DestroyTexture(miniShooterTexture);
+    SDL_DestroyTexture(lowShooterTexture);
+    SDL_DestroyTexture(compressorTexture);
+    SDL_DestroyTexture(sepCompressorTexture);
+    SDL_DestroyTexture(onTopTexture);
+    SDL_DestroyTexture(miniOnTopTexture);
+    SDL_DestroyTexture(leftRp1);
+    SDL_DestroyTexture(leftRp1Mini);
+    SDL_DestroyTexture(leftRp2Mini);
+    SDL_DestroyTexture(leftRp3Mini);
+    SDL_DestroyTexture(leftRp4Mini);
+    for (int i = 0; i < 4; i++) {
+        SDL_DestroyTexture(imgAttack[i]);
+        SDL_DestroyTexture(imgAttackMe[i]);
     }
     for (int i = 0; i < MAX_NET_PLAYERS; i++) {
         if (bubbleArrays[i].hurryTexture) SDL_DestroyTexture(bubbleArrays[i].hurryTexture);
@@ -389,23 +422,27 @@ static void ResetRoundInputState(BubbleArray &player) {
 // between slots. Textures other than shooterTexture (i.e. hurryTexture) are set by the
 // caller inline, matching how every other player-count case in this file loads them.
 static void ApplyMiniSlotGeometry(BubbleArray& b, int slot, SDL_Renderer* rend,
-                                  SDL_Texture* shooterTexture) {
+                                  SDL_Texture* shooterTexture,
+                                  const Penguin* sharedP2 = nullptr) {
     struct SlotGeo {
         SDL_Rect penguin, shooter, hurry, curLaunch, nextBubble, onTop, frozenBottom;
         SDL_Point offset; int left, right, top;
     };
     static const SlotGeo kSlots[4] = {
         // slot 0 = rp1 top-left
-        {{94,211,40,30},{59,175,50,50},{5,128,122,51},{68,192,32,32},{76,216,32,32},{74,214,39,39},{74,214,39,39},{20,19},20,148,19},
+        {{114,211,40,30},{59,175,50,50},{25,128,122,51},{68,192,32,32},{76,216,32,32},{74,214,39,39},{74,214,39,39},{20,19},20,148,19},
         // slot 1 = rp2 top-right
-        {{94,211,40,30},{531,175,50,50},{5,128,122,51},{540,192,32,32},{548,216,32,32},{546,214,39,39},{546,214,39,39},{492,19},492,620,19},
+        {{586,211,40,30},{531,175,50,50},{497,128,122,51},{540,192,32,32},{548,216,32,32},{546,214,39,39},{546,214,39,39},{492,19},492,620,19},
         // slot 2 = rp3 bottom-left
-        {{94,439,40,30},{59,404,50,50},{5,345,122,51},{68,420,32,32},{76,445,32,32},{74,443,39,39},{74,443,39,39},{20,247},20,148,247},
+        {{114,439,40,30},{59,404,50,50},{25,345,122,51},{68,420,32,32},{76,445,32,32},{74,443,39,39},{74,443,39,39},{20,247},20,148,247},
         // slot 3 = rp4 bottom-right
-        {{94,439,40,30},{531,404,50,50},{5,345,122,51},{540,420,32,32},{548,445,32,32},{546,443,39,39},{546,443,39,39},{492,247},492,620,247},
+        {{586,439,40,30},{531,404,50,50},{497,345,122,51},{540,420,32,32},{548,445,32,32},{546,443,39,39},{546,443,39,39},{492,247},492,620,247},
     };
     const SlotGeo& g = kSlots[slot];
-    b.penguinSprite.LoadPenguin(rend, "p2", g.penguin);
+    if (sharedP2)
+        b.penguinSprite.BorrowFrom(*sharedP2, g.penguin);
+    else
+        b.penguinSprite.LoadPenguin(rend, "p2", g.penguin);
     b.shooterSprite = {shooterTexture, rend};
     b.shooterSprite.rect = g.shooter;
     b.shooterSprite.angle = PI/2.0f;
@@ -655,7 +692,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[0].leftLimit = 190;
             bubbleArrays[0].rightLimit = 446;
             bubbleArrays[0].topLimit = 44;
-            bubbleArrays[0].hurryRct = {10, 265, 244, 102};
+            bubbleArrays[0].hurryRct = {200, 265, 244, 102};
             // Current bubble: (left_limit+right_limit)/2 - BUBBLE_SIZE/2, initial_bubble_y
             // = (190+446)/2 - 16 = 302, 390
             bubbleArrays[0].curLaunchRct = {302, 390, 32, 32};
@@ -674,7 +711,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[0].hurryTexture = IMG_LoadTexture(rend, ASSET("/gfx/hurry_p1.png").c_str());
 
             // rp1 - Top-left player (mini)
-            bubbleArrays[1].penguinSprite.LoadPenguin(rend, "p2", {94, 211, 40, 30});
+            bubbleArrays[1].penguinSprite.LoadPenguin(rend, "p2", {114, 211, 40, 30});
             bubbleArrays[1].shooterSprite = {shooterTexture, rend};
             bubbleArrays[1].shooterSprite.rect = {59, 175, 50, 50};
             bubbleArrays[1].shooterSprite.angle = PI/2.0f;
@@ -682,7 +719,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[1].leftLimit = 20;
             bubbleArrays[1].rightLimit = 148;
             bubbleArrays[1].topLimit = 19;
-            bubbleArrays[1].hurryRct = {5, 128, 122, 51};
+            bubbleArrays[1].hurryRct = {25, 128, 122, 51};
             // rp1: current bubble at (20+148)/2 - 16 = 68, initial_bubble_y=192
             bubbleArrays[1].curLaunchRct = {68, 192, 32, 32};
             // Next bubble: left_limit + next_bubble.x = 20 + 56 = 76
@@ -700,7 +737,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[1].hurryTexture = IMG_LoadTexture(rend, ASSET("/gfx/hurry_p2.png").c_str());
 
             // rp2 - Top-right player (mini)
-            bubbleArrays[2].penguinSprite.LoadPenguin(rend, "p2", {94, 211, 40, 30});
+            bubbleArrays[2].penguinSprite.BorrowFrom(bubbleArrays[1].penguinSprite, {586, 211, 40, 30});
             bubbleArrays[2].shooterSprite = {shooterTexture, rend};
             bubbleArrays[2].shooterSprite.rect = {531, 175, 50, 50};
             bubbleArrays[2].shooterSprite.angle = PI/2.0f;
@@ -708,7 +745,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[2].leftLimit = 492;
             bubbleArrays[2].rightLimit = 620;
             bubbleArrays[2].topLimit = 19;
-            bubbleArrays[2].hurryRct = {5, 128, 122, 51};
+            bubbleArrays[2].hurryRct = {497, 128, 122, 51};
             // rp2: current bubble at (492+620)/2 - 16 = 540, initial_bubble_y=192
             bubbleArrays[2].curLaunchRct = {540, 192, 32, 32};
             // Next bubble at left_limit + next_bubble.x = 492 + 56 = 548
@@ -742,7 +779,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[0].leftLimit = 190;
             bubbleArrays[0].rightLimit = 446;
             bubbleArrays[0].topLimit = 44;
-            bubbleArrays[0].hurryRct = {10, 265, 244, 102};
+            bubbleArrays[0].hurryRct = {200, 265, 244, 102};
             bubbleArrays[0].curLaunchRct = {302, 390, 32, 32};
             bubbleArrays[0].nextBubbleRct = {302, 440, 32, 32};
             bubbleArrays[0].onTopRct = {298, 437, 39, 39};
@@ -757,7 +794,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[0].hurryTexture = IMG_LoadTexture(rend, ASSET("/gfx/hurry_p1.png").c_str());
 
             // rp1 - Top-left player (mini) - same as 3-player
-            bubbleArrays[1].penguinSprite.LoadPenguin(rend, "p2", {94, 211, 40, 30});
+            bubbleArrays[1].penguinSprite.LoadPenguin(rend, "p2", {114, 211, 40, 30});
             bubbleArrays[1].shooterSprite = {shooterTexture, rend};
             bubbleArrays[1].shooterSprite.rect = {59, 175, 50, 50};
             bubbleArrays[1].shooterSprite.angle = PI/2.0f;
@@ -765,7 +802,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[1].leftLimit = 20;
             bubbleArrays[1].rightLimit = 148;
             bubbleArrays[1].topLimit = 19;
-            bubbleArrays[1].hurryRct = {5, 128, 122, 51};
+            bubbleArrays[1].hurryRct = {25, 128, 122, 51};
             bubbleArrays[1].curLaunchRct = {68, 192, 32, 32};
             bubbleArrays[1].nextBubbleRct = {76, 216, 32, 32};
             bubbleArrays[1].onTopRct = {74, 214, 39, 39};
@@ -780,7 +817,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[1].hurryTexture = IMG_LoadTexture(rend, ASSET("/gfx/hurry_p2.png").c_str());
 
             // rp2 - Top-right player (mini) - same as 3-player
-            bubbleArrays[2].penguinSprite.LoadPenguin(rend, "p2", {94, 211, 40, 30});
+            bubbleArrays[2].penguinSprite.BorrowFrom(bubbleArrays[1].penguinSprite, {586, 211, 40, 30});
             bubbleArrays[2].shooterSprite = {shooterTexture, rend};
             bubbleArrays[2].shooterSprite.rect = {531, 175, 50, 50};
             bubbleArrays[2].shooterSprite.angle = PI/2.0f;
@@ -788,7 +825,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[2].leftLimit = 492;
             bubbleArrays[2].rightLimit = 620;
             bubbleArrays[2].topLimit = 19;
-            bubbleArrays[2].hurryRct = {5, 128, 122, 51};
+            bubbleArrays[2].hurryRct = {497, 128, 122, 51};
             bubbleArrays[2].curLaunchRct = {540, 192, 32, 32};
             bubbleArrays[2].nextBubbleRct = {548, 216, 32, 32};
             bubbleArrays[2].onTopRct = {546, 214, 39, 39};
@@ -803,7 +840,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[2].hurryTexture = IMG_LoadTexture(rend, ASSET("/gfx/hurry_p2.png").c_str());
 
             // rp3 - Bottom-left player (mini)
-            bubbleArrays[3].penguinSprite.LoadPenguin(rend, "p2", {94, 439, 40, 30});
+            bubbleArrays[3].penguinSprite.BorrowFrom(bubbleArrays[1].penguinSprite, {114, 439, 40, 30});
             bubbleArrays[3].shooterSprite = {shooterTexture, rend};
             bubbleArrays[3].shooterSprite.rect = {59, 404, 50, 50};
             bubbleArrays[3].shooterSprite.angle = PI/2.0f;
@@ -811,7 +848,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[3].leftLimit = 20;
             bubbleArrays[3].rightLimit = 148;
             bubbleArrays[3].topLimit = 247;
-            bubbleArrays[3].hurryRct = {5, 345, 122, 51};
+            bubbleArrays[3].hurryRct = {25, 345, 122, 51};
             // rp3: curLaunch at (20+148)/2-16=68, initial_bubble_y=420
             bubbleArrays[3].curLaunchRct = {68, 420, 32, 32};
             bubbleArrays[3].nextBubbleRct = {76, 445, 32, 32};
@@ -844,7 +881,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[0].leftLimit = 190;
             bubbleArrays[0].rightLimit = 446;
             bubbleArrays[0].topLimit = 44;
-            bubbleArrays[0].hurryRct = {10, 265, 244, 102};
+            bubbleArrays[0].hurryRct = {200, 265, 244, 102};
             bubbleArrays[0].curLaunchRct = {302, 390, 32, 32};
             bubbleArrays[0].nextBubbleRct = {302, 440, 32, 32};
             bubbleArrays[0].onTopRct = {298, 437, 39, 39};
@@ -859,7 +896,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[0].hurryTexture = IMG_LoadTexture(rend, ASSET("/gfx/hurry_p1.png").c_str());
 
             // rp1 - Top-left player (mini) - same as 3/4-player
-            bubbleArrays[1].penguinSprite.LoadPenguin(rend, "p2", {94, 211, 40, 30});
+            bubbleArrays[1].penguinSprite.LoadPenguin(rend, "p2", {114, 211, 40, 30});
             bubbleArrays[1].shooterSprite = {shooterTexture, rend};
             bubbleArrays[1].shooterSprite.rect = {59, 175, 50, 50};
             bubbleArrays[1].shooterSprite.angle = PI/2.0f;
@@ -867,7 +904,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[1].leftLimit = 20;
             bubbleArrays[1].rightLimit = 148;
             bubbleArrays[1].topLimit = 19;
-            bubbleArrays[1].hurryRct = {5, 128, 122, 51};
+            bubbleArrays[1].hurryRct = {25, 128, 122, 51};
             bubbleArrays[1].curLaunchRct = {68, 192, 32, 32};
             bubbleArrays[1].nextBubbleRct = {76, 216, 32, 32};
             bubbleArrays[1].onTopRct = {74, 214, 39, 39};
@@ -882,7 +919,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[1].hurryTexture = IMG_LoadTexture(rend, ASSET("/gfx/hurry_p2.png").c_str());
 
             // rp2 - Top-right player (mini) - same as 3/4-player
-            bubbleArrays[2].penguinSprite.LoadPenguin(rend, "p2", {94, 211, 40, 30});
+            bubbleArrays[2].penguinSprite.BorrowFrom(bubbleArrays[1].penguinSprite, {586, 211, 40, 30});
             bubbleArrays[2].shooterSprite = {shooterTexture, rend};
             bubbleArrays[2].shooterSprite.rect = {531, 175, 50, 50};
             bubbleArrays[2].shooterSprite.angle = PI/2.0f;
@@ -890,7 +927,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[2].leftLimit = 492;
             bubbleArrays[2].rightLimit = 620;
             bubbleArrays[2].topLimit = 19;
-            bubbleArrays[2].hurryRct = {5, 128, 122, 51};
+            bubbleArrays[2].hurryRct = {497, 128, 122, 51};
             bubbleArrays[2].curLaunchRct = {540, 192, 32, 32};
             bubbleArrays[2].nextBubbleRct = {548, 216, 32, 32};
             bubbleArrays[2].onTopRct = {546, 214, 39, 39};
@@ -905,7 +942,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[2].hurryTexture = IMG_LoadTexture(rend, ASSET("/gfx/hurry_p2.png").c_str());
 
             // rp3 - Bottom-left player (mini) - same as 4-player
-            bubbleArrays[3].penguinSprite.LoadPenguin(rend, "p2", {94, 439, 40, 30});
+            bubbleArrays[3].penguinSprite.BorrowFrom(bubbleArrays[1].penguinSprite, {114, 439, 40, 30});
             bubbleArrays[3].shooterSprite = {shooterTexture, rend};
             bubbleArrays[3].shooterSprite.rect = {59, 404, 50, 50};
             bubbleArrays[3].shooterSprite.angle = PI/2.0f;
@@ -913,7 +950,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[3].leftLimit = 20;
             bubbleArrays[3].rightLimit = 148;
             bubbleArrays[3].topLimit = 247;
-            bubbleArrays[3].hurryRct = {5, 345, 122, 51};
+            bubbleArrays[3].hurryRct = {25, 345, 122, 51};
             bubbleArrays[3].curLaunchRct = {68, 420, 32, 32};
             bubbleArrays[3].nextBubbleRct = {76, 445, 32, 32};
             bubbleArrays[3].onTopRct = {74, 443, 39, 39};
@@ -929,7 +966,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[3].hurryTexture = IMG_LoadTexture(rend, ASSET("/gfx/hurry_p2.png").c_str());
 
             // rp4 - Bottom-right player (mini)
-            bubbleArrays[4].penguinSprite.LoadPenguin(rend, "p2", {94, 439, 40, 30});
+            bubbleArrays[4].penguinSprite.BorrowFrom(bubbleArrays[1].penguinSprite, {586, 439, 40, 30});
             bubbleArrays[4].shooterSprite = {shooterTexture, rend};
             bubbleArrays[4].shooterSprite.rect = {531, 404, 50, 50};
             bubbleArrays[4].shooterSprite.angle = PI/2.0f;
@@ -937,7 +974,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[4].leftLimit = 492;
             bubbleArrays[4].rightLimit = 620;
             bubbleArrays[4].topLimit = 247;
-            bubbleArrays[4].hurryRct = {5, 345, 122, 51};
+            bubbleArrays[4].hurryRct = {497, 345, 122, 51};
             // rp4: curLaunch at (492+620)/2-16=540, initial_bubble_y=420
             bubbleArrays[4].curLaunchRct = {540, 420, 32, 32};
             bubbleArrays[4].nextBubbleRct = {548, 445, 32, 32};
@@ -968,7 +1005,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[0].leftLimit = 190;
             bubbleArrays[0].rightLimit = 446;
             bubbleArrays[0].topLimit = 44;
-            bubbleArrays[0].hurryRct = {10, 265, 244, 102};
+            bubbleArrays[0].hurryRct = {200, 265, 244, 102};
             bubbleArrays[0].curLaunchRct = {302, 390, 32, 32};
             bubbleArrays[0].nextBubbleRct = {302, 440, 32, 32};
             bubbleArrays[0].onTopRct = {298, 437, 39, 39};
@@ -986,7 +1023,8 @@ void BubbleGame::NewGame(SetupSettings setup) {
             for (int i = 1; i < currentSettings.playerCount; i++) {
                 BubbleArray& b = bubbleArrays[i];
                 int slot = (i - 1) % 4;
-                ApplyMiniSlotGeometry(b, slot, rend, shooterTexture);
+                ApplyMiniSlotGeometry(b, slot, rend, shooterTexture,
+                                      (i >= 2) ? &bubbleArrays[1].penguinSprite : nullptr);
                 b.parkedSlot = slot;
                 b.playerAssigned = i;
                 b.mpWinner = false;
@@ -1166,6 +1204,29 @@ void BubbleGame::NewGame(SetupSettings setup) {
 
             Update2PText();
         }
+        else if (currentSettings.playerCount >= 3 && !currentSettings.networkGame) {
+            // Local 3-5P: generate once and mirror onto every opponent board
+            // (using each opponent's 16px mini geometry) so everyone gets the
+            // same starting board and ChooseFirstBubble matches all boards.
+            RandomLevel(bubbleArrays[0]);
+            const int miniSize = 16;
+            const int miniRow = miniSize * 7 / 8;  // 14
+            for (int p = 1; p < currentSettings.playerCount; ++p) {
+                const SDL_Point &off = bubbleArrays[p].bubbleOffset;
+                for (size_t i = 0; i < bubbleArrays[p].bubbleMap.size(); ++i)
+                    bubbleArrays[p].bubbleMap[i].clear();
+                for (size_t i = 0; i < bubbleArrays[0].bubbleMap.size(); ++i) {
+                    const int smallerSep = (bubbleArrays[0].bubbleMap[i].size() % 2 == 0) ? 0 : miniSize / 2;
+                    for (size_t j = 0; j < bubbleArrays[0].bubbleMap[i].size(); ++j) {
+                        const int bubbleId = bubbleArrays[0].bubbleMap[i][j].bubbleId;
+                        bubbleArrays[p].bubbleMap[i].push_back(Bubble{
+                            bubbleId,
+                            {(smallerSep + miniSize * (int)j) + off.x, (miniRow * (int)i) + off.y}
+                        });
+                    }
+                }
+            }
+        }
         else {
             // Single player
             for (int i = 0; i < currentSettings.playerCount; i++) RandomLevel(bubbleArrays[i]);
@@ -1231,7 +1292,7 @@ void BubbleGame::ReloadGame(int level) {
         return;
     }
 #endif
-    if (level >= (int)loadedLevels.size() && !currentSettings.randomLevels){
+    if (level > (int)loadedLevels.size() && !currentSettings.randomLevels){
         QuitToTitle();
         return;
     }
@@ -1549,6 +1610,26 @@ void BubbleGame::ReloadGame(int level) {
                 }
             }
             // Local 2P needs random initial bubbles
+            ChooseFirstBubble(bubbleArrays);
+        } else if (currentSettings.playerCount >= 3 && !currentSettings.networkGame) {
+            RandomLevel(bubbleArrays[0]);
+            const int miniSize = 16;
+            const int miniRow = miniSize * 7 / 8;
+            for (int p = 1; p < currentSettings.playerCount; ++p) {
+                const SDL_Point &off = bubbleArrays[p].bubbleOffset;
+                for (size_t i = 0; i < bubbleArrays[p].bubbleMap.size(); ++i)
+                    bubbleArrays[p].bubbleMap[i].clear();
+                for (size_t i = 0; i < bubbleArrays[0].bubbleMap.size(); ++i) {
+                    const int smallerSep = (bubbleArrays[0].bubbleMap[i].size() % 2 == 0) ? 0 : miniSize / 2;
+                    for (size_t j = 0; j < bubbleArrays[0].bubbleMap[i].size(); ++j) {
+                        const int bubbleId = bubbleArrays[0].bubbleMap[i][j].bubbleId;
+                        bubbleArrays[p].bubbleMap[i].push_back(Bubble{
+                            bubbleId,
+                            {(smallerSep + miniSize * (int)j) + off.x, (miniRow * (int)i) + off.y}
+                        });
+                    }
+                }
+            }
             ChooseFirstBubble(bubbleArrays);
         } else {
             // Single player

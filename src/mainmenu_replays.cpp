@@ -41,6 +41,7 @@
 // confirmDialogFocusNo flag and its LEFT/RIGHT/TAB + ENTER/ESC focus scheme.
 
 #include "mainmenu_internal.h"
+#include "brand.h"
 #include "menulist.h"
 #include "audiomixer.h"
 #include "bubblegame_replay.h"   // kReplayOutcome* (RoundEndRecord::outcome)
@@ -316,7 +317,7 @@ void MainMenu::ExportSelectedReplay() {
         return;
     }
     const std::string suggested =
-        "frozen-bubble-" + FormatReplayFileStamp(entry.mtime) + ".fbr";
+        std::string(kBrandPrefDir) + "-" + FormatReplayFileStamp(entry.mtime) + ".fbr";
     if (PlatformExportReplayFileBegin(const_cast<SDL_Renderer *>(renderer), suggested, bytes)) {
         replayExportPending = true;
         SetReplaysStatus("Waiting for you to choose a save location...");

@@ -701,7 +701,9 @@ static void linkpin_command(int fd, char* args, char* msg_orig)
                 return;
         }
         if (strcmp(self, canon) != 0) {
-                int h = hiscore_merge(self, canon);
+                int h = 0;
+                if (!hiscore_banned(self))
+                        h = hiscore_merge(self, canon);
                 int w = weekly_merge(self, canon);
                 account_set_id(fd, canon);
                 l4(OUTPUT_TYPE_INFO, "Account %.4s linked to %.4s by PIN (hiscores %d, weekly %d)",
@@ -1694,12 +1696,23 @@ int process_msg(int fd, char* msg)
                                 *ptr = '\0';
                         if (strlen(args) > 13)  // sign, 4 digits, dot, colon, sign, 4 digits, dot
                                 args[13] = '\0';
-                        if (geoloc[fd] != NULL) {
-                                free(geoloc[fd]);
+                        int valid_geoloc = (args[0] != '\0');
+                        for (const char *p = args; *p; p++) {
+                                if (!((*p >= '0' && *p <= '9') || *p == '.' || *p == '-' || *p == ':')) {
+                                        valid_geoloc = 0;
+                                        break;
+                                }
                         }
-                        geoloc[fd] = strdup(args);
-                        calculate_list_games();
-                        send_ok(fd, msg_orig);
+                        if (!valid_geoloc) {
+                                send_line_log(fd, wn_missing_arguments, msg_orig);
+                        } else {
+                                if (geoloc[fd] != NULL) {
+                                        free(geoloc[fd]);
+                                }
+                                geoloc[fd] = strdup(args);
+                                calculate_list_games();
+                                send_ok(fd, msg_orig);
+                        }
                 }
         } else if (streq(current_command, "CREATE")) {
                 if (!args) {

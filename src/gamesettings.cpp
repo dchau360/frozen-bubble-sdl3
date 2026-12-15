@@ -643,6 +643,7 @@ void GameSettings::setScoreTracks(int mask) {
 void GameSettings::setSoundEnabled(bool on) {
     playMusic = on;
     playSfx = on;
+    iniparser_set(optDict, "Sound", NULL);
     iniparser_set(optDict, "Sound:EnableMusic", on ? "true" : "false");
     iniparser_set(optDict, "Sound:EnableSFX", on ? "true" : "false");
     SaveSettings();
@@ -650,12 +651,14 @@ void GameSettings::setSoundEnabled(bool on) {
 
 void GameSettings::setMusicEnabled(bool on) {
     playMusic = on;
+    iniparser_set(optDict, "Sound", NULL);
     iniparser_set(optDict, "Sound:EnableMusic", on ? "true" : "false");
     SaveSettings();
 }
 
 void GameSettings::setSfxEnabled(bool on) {
     playSfx = on;
+    iniparser_set(optDict, "Sound", NULL);
     iniparser_set(optDict, "Sound:EnableSFX", on ? "true" : "false");
     SaveSettings();
 }
@@ -760,6 +763,7 @@ void GameSettings::SetValue(const char* option, const char* value)
     else if (strcmp(option, "Game:SPAimGuide") == 0) {
         // The 1-player menu's "Aim guide" toggle; a flip, like the one below.
         spAimGuide = !spAimGuide;
+        iniparser_set(optDict, "Game", NULL);
         iniparser_set(optDict, option, spAimGuide ? "true" : "false");
         SaveSettings();
         return;
@@ -769,6 +773,7 @@ void GameSettings::SetValue(const char* option, const char* value)
         // press() in mainmenu.cpp). On by default; off stops worldscores.cpp
         // sending runs, and viewing the board then goes unsigned.
         worldHighscores = !worldHighscores;
+        iniparser_set(optDict, "Stats", NULL);
         iniparser_set(optDict, option, worldHighscores ? "true" : "false");
         SaveSettings();
         return;

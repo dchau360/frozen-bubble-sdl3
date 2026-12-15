@@ -374,7 +374,36 @@ Shot ChooseShot(BubbleArray &board, int colour, bool isMini, Skill skill,
             }
             break;
     }
-    return distinct[pick];
+    Shot chosen = distinct[pick];
+    // Aim at the midpoint of the widest contiguous angle band that lands on
+    // this cell. A cell can be reachable via disjoint bands (e.g. direct vs
+    // bank shot), so averaging overall min/max could fall between bands.
+    std::vector<float> bandAngles;
+    for (const Shot &shot : ranked) {
+        if (shot.row == chosen.row && shot.col == chosen.col) {
+            bandAngles.push_back(shot.angle);
+        }
+    }
+    if (!bandAngles.empty()) {
+        std::sort(bandAngles.begin(), bandAngles.end());
+        const float maxStep = (kMaxAngle - kMinAngle) / static_cast<float>(std::max(1, kCandidates - 1)) * 1.5f;
+        size_t bestStart = 0, bestLen = 1;
+        size_t curStart = 0, curLen = 1;
+        for (size_t i = 1; i < bandAngles.size(); ++i) {
+            if (bandAngles[i] - bandAngles[i - 1] <= maxStep) {
+                ++curLen;
+            } else {
+                curStart = i;
+                curLen = 1;
+            }
+            if (curLen > bestLen) {
+                bestStart = curStart;
+                bestLen = curLen;
+            }
+        }
+        chosen.angle = bandAngles[bestStart + bestLen / 2];
+    }
+    return chosen;
 }
 
 }  // namespace BubbleAI

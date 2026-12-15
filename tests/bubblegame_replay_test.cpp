@@ -1045,13 +1045,20 @@ int main() {
 
         // A row two shots away on each bot's board, so one lands inside this
         // short round and the countdown restarts from 20 / 15, not 12.
+        std::vector<StepScript> newRowsScript = FireThenCoast(PI / 2.0f);
+        for (int i = (int)newRowsScript.size(); i < 700; ++i) {
+            StepScript s;
+            const int m = i % 4;
+            s.deltaScale = (m == 0) ? 0.5f : (m == 2 ? 2.0f : 1.0f);
+            newRowsScript.push_back(s);
+        }
         CapturedRecording rec = RunLiveRound(
             renderer, setup, 31337u,
             [](BubbleGame& game) {
                 BubbleGameTestAccess::player(game, 1).turnsToCompress = 2;
                 BubbleGameTestAccess::player(game, 2).turnsToCompress = 2;
             },
-            FireThenCoast(PI / 2.0f));
+            newRowsScript);
         CHECK(rec.liveRFired[1] >= 2 && rec.liveRFired[2] >= 2);
         RunAndCompare(renderer, "local-mp-new-rows", rec);
     }

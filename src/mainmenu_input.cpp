@@ -320,6 +320,16 @@ void MainMenu::MenuTextInputEvent(SDL_Event *e) {
             if (showingNetPanel && networkInLobby && networkInputMode == 5) {
                 AppendUtf8Input(networkUsername, e->text.text, 31);
             }
+            // Handle virtual keyboard digit input for level selection panel
+            if (showingLevelPanel && !runDelay && e->text.text) {
+                for (const char* p = e->text.text; *p; ++p) {
+                    if (*p == '\b') {
+                        if (!levelInput.empty()) levelInput.pop_back();
+                    } else if (*p >= '0' && *p <= '9' && levelInput.size() < 3) {
+                        levelInput += *p;
+                    }
+                }
+            }
 }
 
 bool MainMenu::MenuEditingKey(SDL_Event *e) {
@@ -433,6 +443,12 @@ bool MainMenu::MenuEditingKey(SDL_Event *e) {
                 if (e->key.key >= SDLK_0 && e->key.key <= SDLK_9) {
                     if (levelInput.size() < 3) {
                         levelInput += (char)('0' + (e->key.key - SDLK_0));
+                    }
+                    return true;
+                }
+                if (e->key.key >= SDLK_KP_0 && e->key.key <= SDLK_KP_9) {
+                    if (levelInput.size() < 3) {
+                        levelInput += (char)('0' + (e->key.key - SDLK_KP_0));
                     }
                     return true;
                 }
@@ -733,7 +749,7 @@ bool MainMenu::HelpPanelKey(SDL_Event *e) {
 
 bool MainMenu::KeysPanelKey(SDL_Event *e) {
             if (showingKeysPanel) {
-                if (awaitKp && e->key.key != SDLK_ESCAPE) {
+                if (awaitKp && e->key.key != SDLK_ESCAPE && e->key.key != SDLK_AC_BACK) {
                     // Set the key for the current player/index
                     GameSettings* gs = GameSettings::Instance();
                     PlayerKeys* allKeys[5] = {
@@ -794,7 +810,7 @@ bool MainMenu::KeysPanelKey(SDL_Event *e) {
                             return true;
                         }
                         // Previous player
-                        keyConfigPlayer = (keyConfigPlayer == 1) ? 4 : keyConfigPlayer - 1;
+                        keyConfigPlayer = (keyConfigPlayer == 1) ? 5 : keyConfigPlayer - 1;
                         keyConfigIndex = 0;
                         resetAllArmed = false;
                         AudioMixer::Instance()->PlaySFX("menu_change");
@@ -810,13 +826,14 @@ bool MainMenu::KeysPanelKey(SDL_Event *e) {
                             return true;
                         }
                         // Next player
-                        keyConfigPlayer = (keyConfigPlayer == 4) ? 1 : keyConfigPlayer + 1;
+                        keyConfigPlayer = (keyConfigPlayer == 5) ? 1 : keyConfigPlayer + 1;
                         keyConfigIndex = 0;
                         resetAllArmed = false;
                         AudioMixer::Instance()->PlaySFX("menu_change");
                         return true;
                     } else if (e->key.key == SDLK_1 || e->key.key == SDLK_2 ||
-                               e->key.key == SDLK_3 || e->key.key == SDLK_4) {
+                               e->key.key == SDLK_3 || e->key.key == SDLK_4 ||
+                               e->key.key == SDLK_5) {
                         // Jump straight to a player, both a real keyboard shortcut
                         // and what a tap on that player's sidebar row sends (see
                         // KeysPanelRender's kKeyPlayerTapBase rows) -- the two-tap
@@ -825,7 +842,8 @@ bool MainMenu::KeysPanelKey(SDL_Event *e) {
                         if (e->key.key == SDLK_1) keyConfigPlayer = 1;
                         else if (e->key.key == SDLK_2) keyConfigPlayer = 2;
                         else if (e->key.key == SDLK_3) keyConfigPlayer = 3;
-                        else keyConfigPlayer = 4;
+                        else if (e->key.key == SDLK_4) keyConfigPlayer = 4;
+                        else keyConfigPlayer = 5;
                         keyConfigIndex = 0;
                         resetAllArmed = false;
                         AudioMixer::Instance()->PlaySFX("menu_change");
@@ -840,14 +858,14 @@ bool MainMenu::KeysPanelKey(SDL_Event *e) {
                             };
                             int slot = keyConfigPlayer - 1;
                             PlayerKeys& keys = *allKeys[slot];
-                            keys.left   = (SDL_Scancode)(CTRL_SC_BASE + slot * 20 + SDL_GAMEPAD_BUTTON_DPAD_LEFT);
-                            keys.right  = (SDL_Scancode)(CTRL_SC_BASE + slot * 20 + SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
-                            keys.fire   = (SDL_Scancode)(CTRL_SC_BASE + slot * 20 + SDL_GAMEPAD_BUTTON_SOUTH);
-                            keys.center = (SDL_Scancode)(CTRL_SC_BASE + slot * 20 + SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+                            keys.left   = VirtualScancode(slot, SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+                            keys.right  = VirtualScancode(slot, SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+                            keys.fire   = VirtualScancode(slot, SDL_GAMEPAD_BUTTON_SOUTH);
+                            keys.center = VirtualScancode(slot, SDL_GAMEPAD_BUTTON_DPAD_DOWN);
                             // X / Square is Swap. In a network game it also
                             // opens chat; a local game reads the pad's West
                             // button for Swap directly as well.
-                            keys.fireNext = (SDL_Scancode)(CTRL_SC_BASE + slot * 20 + SDL_GAMEPAD_BUTTON_WEST);
+                            keys.fireNext = VirtualScancode(slot, SDL_GAMEPAD_BUTTON_WEST);
                             gs->SaveKeys();
                             AudioMixer::Instance()->PlaySFX("typewriter");
                         } else if (keyConfigIndex == kKeyRowSpeed) {
@@ -2094,11 +2112,9 @@ void MainMenu::MenuReturnKey() {
                         SDL_StopTextInput(SDL_GetKeyboardFocus());
                         return;
                     } else if (showingNetPanel && networkInLobby && networkInputMode == 4) {
-                        // Send chat message
+                        // Send chat message (routes slash commands through SubmitLobbyChatInput)
                         if (strlen(networkChatInput) > 0) {
-                            NetworkClient* netClient = NetworkClient::Instance();
-                            netClient->SendTalk(networkChatInput);
-                            networkChatInput[0] = '\0';
+                            SubmitLobbyChatInput(NetworkClient::Instance());
                         }
                         networkInputMode = 0; // Back to lobby
                         SDL_StopTextInput(SDL_GetKeyboardFocus());
@@ -2459,6 +2475,7 @@ void MainMenu::MenuEscapeKey() {
                             // Cancel chat input
                             networkInputMode = 0;
                             networkChatInput[0] = '\0';
+                            SDL_StopTextInput(SDL_GetKeyboardFocus());
                             return;
                         } else if (networkInputMode == 3) {
                             // Cancel join input

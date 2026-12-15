@@ -112,11 +112,24 @@ void LoadPending() {
 void SavePending() {
 #ifndef FROZEN_BUBBLE_TEST_ACCESS
     if (testMode) return;
-    std::ofstream out(PendingPath(), std::ios::trunc);
-    for (int b = 0; b < kBoards; ++b)
-        if (pending[b].level > 0)
-            out << b << ' ' << pending[b].level << ' ' << pending[b].timeMs << ' ' << pending[b].points
-                << ' ' << pending[b].shots << '\n';
+    const std::string path = PendingPath();
+    if (path.empty()) return;
+    const std::string tmpPath = path + ".tmp";
+    {
+        std::ofstream out(tmpPath, std::ios::trunc);
+        if (!out) return;
+        for (int b = 0; b < kBoards; ++b)
+            if (pending[b].level > 0)
+                out << b << ' ' << pending[b].level << ' ' << pending[b].timeMs << ' ' << pending[b].points
+                    << ' ' << pending[b].shots << '\n';
+        out.flush();
+        if (!out) return;
+    }
+    if (ReplaceFileAtomically(tmpPath, path)) {
+        RequestPersistentStorageFlush();
+    } else {
+        std::remove(tmpPath.c_str());
+    }
 #endif
 }
 

@@ -737,6 +737,8 @@ static void DrawAimGuide(SDL_Renderer* rend, const BubbleArray& bArray, bool isM
 
     SDL_SetRenderDrawBlendMode(rend, SDL_BLENDMODE_BLEND);
 
+    const float collisionRadiusSq = (BUBBLE_SIZE * 0.82f) * (BUBBLE_SIZE * 0.82f);
+
     for (int step = 0; step < 400 * substeps; step++) {
         px += dx;
         py -= dy;  // Negative = move up
@@ -752,19 +754,25 @@ static void DrawAimGuide(SDL_Renderer* rend, const BubbleArray& bArray, bool isM
 
         if (py <= (float)bArray.topLimit) break;
 
-        // Check grid collision every step now that the step size itself matches the
-        // real per-frame movement (ds above already accounts for that granularity).
-        {
-            int cy = (int)((py - bArray.bubbleOffset.y + ROW_SIZE / 2.0f) / ROW_SIZE);
-            if (cy >= 0 && cy < 13) {
-                int oddRowOffset = ((int)bArray.bubbleMap[cy].size() == 7) ? BUBBLE_SIZE / 2 : 0;
-                int cx = (int)((px - bArray.bubbleOffset.x + BUBBLE_SIZE / 2.0f - oddRowOffset) / BUBBLE_SIZE);
-                if (cx >= 0 && cx < (int)bArray.bubbleMap[cy].size() &&
-                    bArray.bubbleMap[cy][cx].bubbleId != -1) {
+        // Match SingleBubble::IsCollision() circle-distance test across nearby rows
+        // so tight bank shots stop where the real bubble actually collides.
+        bool hit = false;
+        int cy = (int)((py - bArray.bubbleOffset.y + ROW_SIZE / 2.0f) / ROW_SIZE);
+        int rMin = std::max(0, cy - 1);
+        int rMax = std::min(12, cy + 1);
+        for (int r = rMin; r <= rMax && !hit; ++r) {
+            for (const Bubble& b : bArray.bubbleMap[r]) {
+                if (b.bubbleId == -1) continue;
+                float bx = (float)b.pos.x - px;
+                if (bx * bx > collisionRadiusSq) continue;
+                float by = (float)b.pos.y - py;
+                if (bx * bx + by * by < collisionRadiusSq) {
+                    hit = true;
                     break;
                 }
             }
         }
+        if (hit) break;
 
         // Draw a two-tone marker every 8 steps.  The dark rim and warm center
         // stay readable over both light and dark skin backgrounds.
@@ -780,6 +788,21 @@ static void DrawAimGuide(SDL_Renderer* rend, const BubbleArray& bArray, bool isM
             SDL_SetRenderDrawColor(rend, 255, 211, 66, (Uint8)alpha);
             { SDL_FRect fr = ToFRect(center); SDL_RenderFillRect(rend, &fr); }
         }
+    }
+
+    // Draw a subtle landing ghost ring where the shot stops.
+    {
+        const float cx = px + BUBBLE_SIZE * 0.5f;
+        const float cy = py + BUBBLE_SIZE * 0.5f;
+        const float r = BUBBLE_SIZE * 0.5f - 1.5f;
+        constexpr int kSegs = 20;
+        SDL_FPoint pts[kSegs + 1];
+        for (int i = 0; i <= kSegs; ++i) {
+            const float a = (2.0f * (float)PI * i) / kSegs;
+            pts[i] = {cx + cosf(a) * r, cy + sinf(a) * r};
+        }
+        SDL_SetRenderDrawColor(rend, 255, 211, 66, 175);
+        SDL_RenderLines(rend, pts, kSegs + 1);
     }
 
     SDL_SetRenderDrawBlendMode(rend, SDL_BLENDMODE_NONE);
@@ -1718,6 +1741,10 @@ bool BubbleGame::AdvanceSimulationAtScale(float deltaScale, Uint32 gameClockMs) 
         if (!gameFinish) {
             AgeMalusAlerts();
         }
+
+        // Age combo text in multiplayer too (previously only aged in 1P).
+        comboTextVisible = (comboDisplayTimer > 0);
+        if (comboDisplayTimer > 0) comboDisplayTimer--;
     }
 
     // In-game chat overlay aging, gated only on networkGame, same as the draw
@@ -1944,9 +1971,10 @@ void BubbleGame::Draw() {
                 // 12 (all the frame has room for; a longer count lights its
                 // dot once it is 12 away).
                 const int dots = std::min(curArray.newRowShots, kNewRowShotsDefault);
+                const bool miniRight = (useMini && curArray.leftLimit >= 400);
                 for (int i = 1; i <= dots; i++) {
-                    rct.x = curArray.rightLimit;
-                    rct.y = 104 - (7 * i) - i;
+                    rct.x = miniRight ? (curArray.leftLimit - 9) : curArray.rightLimit;
+                    rct.y = (useMini ? curArray.topLimit + 9 : 53) + (dots - i) * 8;
                     rct.w = rct.h = 7;
                     { SDL_FRect fr = ToFRect(rct); SDL_RenderTexture(rend, dotTexture[i == curArray.turnsToCompress ? 1 : 0], nullptr, &fr); }
                 }
@@ -1979,8 +2007,8 @@ void BubbleGame::Draw() {
                 }
             }
 
-            DrawHurryWarning(rend, curArray);
             if (curArray.boardVisible) {
+                DrawHurryWarning(rend, curArray);
                 if(!lowGfx) curArray.penguinSprite.Render();
                 curArray.shooterSprite.Render(lowGfx);
                 // Redraw the current bubble on top of the shooter/cannon sprite -- the
@@ -2028,24 +2056,25 @@ void BubbleGame::Draw() {
 
                 bool isMini = (currentSettings.playerCount >= 3);
                 if (isMini) {
-                    // Mini left overlays for 3-5 player games
-                    if (curArray.playerAssigned == 1) {
+                    // Mini left overlays for 3-5 player games (and parked slots in >5P royale)
+                    const int slotId = (currentSettings.playerCount > 5) ? (curArray.parkedSlot + 1) : curArray.playerAssigned;
+                    if (slotId == 1) {
                         leftTexture = leftRp1Mini;
                         leftRect = {20, 19, 128, 173};  // rp1 position
-                    } else if (curArray.playerAssigned == 2) {
+                    } else if (slotId == 2) {
                         leftTexture = leftRp2Mini;
                         leftRect = {492, 19, 128, 173};  // rp2 position
-                    } else if (curArray.playerAssigned == 3) {
+                    } else if (slotId == 3) {
                         leftTexture = leftRp3Mini;
-                        leftRect = {20, 287, 128, 173};  // rp3 position
-                    } else if (curArray.playerAssigned == 4) {
+                        leftRect = {20, 245, 128, 173};  // rp3 position (matches topLimit=247)
+                    } else if (slotId == 4) {
                         leftTexture = leftRp4Mini;
-                        leftRect = {492, 287, 128, 173};  // rp4 position
+                        leftRect = {492, 245, 128, 173};  // rp4 position (matches topLimit=247)
                     }
                 } else {
-                    // Full size left overlay for 2-player game
+                    // Full size left overlay for 2-player game (opponent is on the left side)
                     leftTexture = leftRp1;
-                    leftRect = {320, 0, 320, 480};  // rp1 position (right side)
+                    leftRect = {0, 0, 320, 480};
                 }
 
                 if (leftTexture) {
@@ -2151,11 +2180,12 @@ void BubbleGame::Draw() {
         }
 
         if(singleBubbles.size() > 0) {
-            SDL_Texture** useBubbles = GetBubbleTextures();
             for (SingleBubble &bubble : singleBubbles) {
                 // >5-player royale: only draw bubbles belonging to a board on the current
                 // view page. Physics (UpdatePosition) already ran unconditionally above.
                 if (!bubbleArrays[bubble.assignedArray].boardVisible) continue;
+                bool useMini = (currentSettings.playerCount >= 3 && bubble.assignedArray >= 1);
+                SDL_Texture** useBubbles = GetBubbleTextures(useMini);
                 bubble.Render(rend, useBubbles);
                 if (bubble.swapShot && bubble.launching) DrawSwapShotRing(rend, ToFRect(bubble.rect));
             }
@@ -2205,6 +2235,11 @@ void BubbleGame::Draw() {
         if (currentSettings.playerCount > 5) {
             UpdateRoyaleHud();
             DrawRoyaleHud(rend);
+        }
+
+        // Display combo text in multiplayer while the timer is active
+        if (comboTextVisible) {
+            { SDL_FRect fr = ToFRect(*comboText.Coords()); SDL_RenderTexture(rend, comboText.Texture(), nullptr, &fr); }
         }
 
         // Prominent round-end banner naming the winner, shown for every mode

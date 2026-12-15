@@ -219,7 +219,7 @@ void weekly_save(void)
                 fprintf(f, "%s %s %d %d %d\n", (const char*)key, wl->nick, wl->counts[WEEKLY_WINS],
                         wl->counts[WEEKLY_LOSSES], wl->counts[WEEKLY_POPPED]);
         }
-        if (fclose(f) != 0 || rename(tmp, file_path) != 0)
+        if (ferror(f) != 0 || fclose(f) != 0 || rename(tmp, file_path) != 0)
                 l2(OUTPUT_TYPE_ERROR, "Failed to save weekly stats to %s: %s", file_path, strerror(errno));
         g_free(tmp);
 }
