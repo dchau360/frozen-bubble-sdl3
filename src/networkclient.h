@@ -32,6 +32,7 @@
 // Raw sockets not available in WebAssembly
 #include "socket_compat.h"
 #endif
+#include "linetransport.h"
 #include "attackmode.h"  // AttackMode is used below regardless of platform
 #include "tournamentstate.h"
 #include "weeklyboard.h"
@@ -318,15 +319,6 @@ public:
     void ParseMessage(const char* message);
     // Enqueue an already-formatted GAMEMSG (used by WASM prio message path)
     void QueueGameMessage(const std::string& msg) { messageQueue.push_back(msg); }
-#ifdef __WASM_PORT__
-    // Entry point for the WASM WebSocket onmessage callback. A WebSocket
-    // message boundary is not a protocol-message boundary -- the websockify
-    // TCP<->WebSocket bridge can split one logical line across two frames, or
-    // coalesce several into one -- so this buffers a trailing partial line
-    // across calls exactly like the native recv()/recvBuffer path does; see
-    // ProcessIncomingData in networkclient.cpp.
-    void HandleWebSocketMessage(const char* data, int numBytes);
-#endif
     size_t MessageQueueSize() const { return messageQueue.size(); }
 
     // Bubble-sync message queue: 'b|', 'N', 'T' messages routed here by ProcessNetworkMessages
@@ -341,7 +333,7 @@ public:
         syncQueue.pop_front();
         return msg;
     }
-    // Called by WASM open callback to transition state to CONNECTED
+    // Test hook: pretend the handshake has finished.
     void SetConnected() { state = CONNECTED; }
     // True while waiting for async CREATE OK/rejection from server (both
     // platforms as of the async networking handoff, stage 1b -- was WASM only)
@@ -449,16 +441,13 @@ public:
     static bool IsReachable(const char* host, int port, int timeoutMs = 2000);
 
 private:
-#ifndef __WASM_PORT__
-    int sockfd;  // TCP socket (native builds)
-#else
-    void* websocketSocket;  // WebSocket handle (WebAssembly builds) - using void* to avoid emscripten header dependency
-#endif
+    // The connection: TCP on native, a WebSocket on the web build. Null while
+    // disconnected, so every send no-ops safely in headless tests.
+    std::unique_ptr<LineTransport> transport;
     ConnectionState state;
     std::string connectedHost;
     int connectedPort = 0;
 
-#ifndef __WASM_PORT__
     // --- Async connect state machine (async networking handoff, stage 2a-2c).
     //
     // Connect() used to run name lookup, TCP connect and the SERVER_READY
@@ -467,19 +456,6 @@ private:
     // PumpConnect() -- called every frame from Update() -- advances
     // RESOLVING -> CONNECTING -> AWAITING_READY -> CONNECTED.
 
-    // Name lookup runs on a detached worker. The result lives in a shared_ptr
-    // the worker co-owns, so cancelling (or destroying the client) mid-lookup
-    // leaves the worker writing to memory that is still valid and simply
-    // nobody's business any more -- rather than into a freed NetworkClient.
-    struct PendingResolve {
-        std::atomic<bool> done{false};
-        std::atomic<bool> ok{false};
-        // Written by the worker before `done` is set, read by the main thread
-        // only after it observes `done`. That release/acquire pairing on the
-        // atomic is what publishes it; no mutex needed.
-        struct sockaddr_in addr {};
-    };
-    std::shared_ptr<PendingResolve> pendingResolve;
 
     // Deadlines, as absolute SDL_GetTicks() values. Zero means "not armed".
     Uint64 connectPhaseDeadline = 0;
@@ -487,6 +463,9 @@ private:
     // for the same reason the synchronous handshake had to: the banner can
     // arrive split across TCP segments.
     std::string readyBanner;
+    // Bytes the server pipelined right behind its greeting, handed to the
+    // ordinary reader on the next frame.
+    std::string pendingLeftover;
 
     // Advances the connect state machine by one frame's worth. No-op unless a
     // connection is being established.
@@ -512,7 +491,6 @@ private:
     // start, whether the server said everyone was ready or the deadline ran
     // out first.
     void FinishGameStart();
-#endif
     std::string playerNick;
     std::string playerGeoloc;
 
@@ -523,22 +501,17 @@ private:
     std::vector<ChatMessage> chatMessages;
     GameRoom* currentGame;
 
-#ifndef __WASM_PORT__
-    char recvBuffer[RECV_BUFFER_SIZE];
-    int recvBufferLen;
-#else
-    // Carries a trailing partial line across WebSocket onmessage events --
-    // see HandleWebSocketMessage's declaration comment above.
+    // Carries a trailing partial line across reads.
     char recvBuffer[RECV_BUFFER_SIZE];
     int recvBufferLen = 0;
-#endif
 
     unsigned char myPlayerId;  // Player ID assigned by server for game messages
     std::string myNickname;    // Our nickname for ID mapping
     std::string lastErrorResponse;  // Last error message from server
     std::map<int, std::string> playerIdToNick;  // Map of player ID to nickname
 
-    bool ProcessIncomingData();  // Returns true if data was read, false if EWOULDBLOCK
+    bool ProcessIncomingData();  // Returns true if data was read this call
+    bool AppendReceived(std::string& bytes);
     void HandleServerResponse(const std::string& response);
     void ParseListResponse(const char* listData);
     void HandlePushMessage(const std::string& pushMsg);
