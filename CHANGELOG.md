@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.4.167
+
+- **Level 100 is playable again (1-player).** Clearing level 99 used to end the campaign instead of moving on to level 100, and continuing after a loss on level 100 exited to the title screen. Now all 100 levels can be played and retried.
+- **Sharper aim guide, better audio, and faster multiplayer loading.** The aim guide now uses real bubble collision with a landing ring, combos step up in pitch with gentle stereo panning in multiplayer, music switches no longer pause the screen, and the sleeping penguin snores. Rooms with many players load much faster thanks to shared penguin sprites.
+- **Fixes for local multiplayer, controls, menus, and online safety.** Fixed mini-board penguin, hurry, dot, and disconnect overlays in 2–5+ player games; Player 2's default fire key no longer flips colorblind mode; Player 5 bindings and controller defaults work properly; the Aim guide setting saves across restarts; desktop windows are resizable; mobile chat slash commands execute properly; and server/network hardening prevents banned-score linking via PIN and malformed packets.
+
 ## v2.4.166
 
 - **The clock stops on a cleared level (1-player).** The run's TIME used to keep counting while the level-cleared card was up, so the time saved with your highscores included however long you took to move on. Now it stops when you clear a level and carries on from the same figure when the next one starts.
