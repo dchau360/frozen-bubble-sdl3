@@ -121,7 +121,12 @@ struct SingleBubble {
         return (xs + dy * dy) < distanceCollision; 
     }
 
-    void UpdatePosition(float deltaScale) {
+    // realFrames: the real time this step covers, in 60 fps frames
+    // (BubbleGame::stepRealFrames). Exploding bubbles move by it, so a 144 Hz
+    // browser no longer flings them twice as fast; < 0 keeps the old
+    // once-per-step motion, which a replay recorded before simRulesVersion 2
+    // needs to play back as it was recorded.
+    void UpdatePosition(float deltaScale, float realFrames = -1.0f) {
         const float ds = deltaScale;
         if (launching) {
             // Update old positions
@@ -227,13 +232,22 @@ struct SingleBubble {
                         pos.y = (int)posY;
                     }
                 }
-                if(pos.y > 470) shouldClear = true;
+                // A chain bubble dips below the board before it swoops back
+                // up; at a high step scale that dip went past 470 and the
+                // bubble was deleted mid-flight, so its chain never landed.
+                // It is only dropped once far off screen (it always turns).
+                if (chainExists && realFrames >= 0.0f) {
+                    if (pos.y > 960) shouldClear = true;
+                } else if (pos.y > 470) {
+                    shouldClear = true;
+                }
             }
         }
         else if (exploding) {
-            posX += speedX * 0.5;
-            posY += speedY * 0.5;
-            speedY += FREEFALL_CONSTANT * 0.5;
+            const float k = realFrames >= 0.0f ? 0.5f * realFrames : 0.5f;
+            posX += speedX * k;
+            posY += speedY * k;
+            speedY += FREEFALL_CONSTANT * k;
             pos.x = (int)posX;
             pos.y = (int)posY;
             if(pos.y > 470) shouldClear = true;

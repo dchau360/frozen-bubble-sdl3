@@ -1435,6 +1435,12 @@ bool BubbleGame::AdvancePlaybackStep(float recordedDeltaScale, Uint32 recordedGa
 bool BubbleGame::AdvanceSimulationAtScale(float deltaScale, Uint32 gameClockMs) {
     stepDeltaScale = deltaScale;
     stepGameClockMs = gameClockMs;
+    if (lastStepClockMs == 0 || gameClockMs < lastStepClockMs) {
+        stepRealFrames = 1.0f;
+    } else {
+        stepRealFrames = std::clamp((gameClockMs - lastStepClockMs) / (1000.0f / 60.0f), 0.0f, 3.0f);
+    }
+    lastStepClockMs = gameClockMs;
     // Monotonic step index for the replay recorder -- see simStep's
     // declaration comment in bubblegame.h for why this is separate from
     // frameCount below.

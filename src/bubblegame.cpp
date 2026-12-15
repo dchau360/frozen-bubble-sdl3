@@ -1273,6 +1273,10 @@ void BubbleGame::NewGame(SetupSettings setup) {
     // before the first AdvanceSimulationAtScale() can mutate it. It seals any
     // recording still open from a previous round first. No-op unless a
     // recorder exists and is capturing.
+    // A round's first step counts as one frame, live and in playback alike, so
+    // stepRealFrames never carries the gap before the round into it.
+    lastStepClockMs = 0;
+    stepRealFrames = 1.0f;
     if (ReplayRecorder *recorder = ReplayRecorder::Existing()) recorder->OnRoundStart(*this);
 }
 
@@ -1644,6 +1648,10 @@ void BubbleGame::ReloadGame(int level) {
     // peer-triggered transition. Same placement as NewGame()'s hook: after the
     // board is resolved, before the first step. This is the "next round
     // boundary" that seals a still-open network result tail.
+    // A round's first step counts as one frame, live and in playback alike, so
+    // stepRealFrames never carries the gap before the round into it.
+    lastStepClockMs = 0;
+    stepRealFrames = 1.0f;
     if (ReplayRecorder *recorder = ReplayRecorder::Existing()) recorder->OnRoundStart(*this);
 }
 

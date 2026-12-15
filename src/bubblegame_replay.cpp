@@ -48,6 +48,7 @@ struct BubbleGameReplayAccess {
     }
     static int simStep(const BubbleGame &g) { return g.simStep; }
     static void setSimStep(BubbleGame &g, int v) { g.simStep = v; }
+    static void resetStepClock(BubbleGame &g) { g.lastStepClockMs = 0; g.stepRealFrames = 1.0f; }
     static float stepDeltaScale(const BubbleGame &g) { return g.stepDeltaScale; }
     static void setStepDeltaScale(BubbleGame &g, float v) { g.stepDeltaScale = v; }
     static uint32_t stepGameClockMs(const BubbleGame &g) { return g.stepGameClockMs; }
@@ -867,6 +868,7 @@ void RestoreRoundStart(BubbleGame &game, const RoundStartRecord &record) {
 
     BubbleGameReplayAccess::seedRng(game, record.gameplayRngState);
     BubbleGameReplayAccess::setSimStep(game, record.initialSimStep);
+    BubbleGameReplayAccess::resetStepClock(game);
     BubbleGameReplayAccess::setStepDeltaScale(game, record.initialStepDeltaScale);
 }
 

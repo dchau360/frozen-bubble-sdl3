@@ -131,7 +131,7 @@ void BubbleGame::DriveBot(BubbleArray &bArray, float deltaScale) {
     }
 
     if (bArray.botThinkFrames > 0) {
-        bArray.botThinkFrames--;
+        bArray.botThinkFrames -= stepRealFrames;
         return;
     }
 
@@ -292,7 +292,7 @@ PlayerControls BubbleGame::ResolvePlayerControls(BubbleArray &bArray, float delt
             if (bArray.hurryTimer >= TIME_HURRY_WARN) {
                 bArray.hurryWarnVisible = (bArray.warnTimer <= HURRY_WARN_FC / 2);
                 if (bArray.hurryWarnVisible && bArray.warnTimer == 0) PlaySFX("hurry");
-                bArray.warnTimer++;
+                bArray.warnTimer += stepRealFrames;
                 if (bArray.warnTimer > HURRY_WARN_FC) {
                     bArray.warnTimer = 0;
                 }
@@ -305,7 +305,7 @@ PlayerControls BubbleGame::ResolvePlayerControls(BubbleArray &bArray, float delt
             if (bArray.hurryTimer >= TIME_HURRY_WARN_MP) {
                 bArray.hurryWarnVisible = (bArray.warnTimer <= HURRY_WARN_MP_FC / 2);
                 if (bArray.hurryWarnVisible && bArray.warnTimer == 0) PlaySFX("hurry");
-                bArray.warnTimer++;
+                bArray.warnTimer += stepRealFrames;
                 if (bArray.warnTimer > HURRY_WARN_MP_FC) {
                     bArray.warnTimer = 0;
                 }
@@ -314,7 +314,7 @@ PlayerControls BubbleGame::ResolvePlayerControls(BubbleArray &bArray, float delt
                 }
             }
         }
-        bArray.hurryTimer++;
+        bArray.hurryTimer += stepRealFrames;
     }
 
     // Mouse/touch fire: inject as shooterAction before the fire check.
@@ -755,9 +755,9 @@ void BubbleGame::UpdateSingleBubblesAtScale(float deltaScale) {
         // else retains one full-scale position update per frame, including remote
         // launch animation and falling, chained, and exploding bubbles.
         if (sBubble.chainExists && !sBubble.chainReachedDest) {
-            sBubble.UpdatePosition(deltaScale);
+            sBubble.UpdatePosition(deltaScale, MotionRealFrames());
         } else if (!sBubble.chainExists && !locallySimulatedLaunch) {
-            sBubble.UpdatePosition(deltaScale);
+            sBubble.UpdatePosition(deltaScale, MotionRealFrames());
         }
 
         // NOW check if chain reaction completed (after UpdatePosition set the flag)

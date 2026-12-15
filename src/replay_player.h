@@ -178,6 +178,9 @@ private:
 #ifdef FROZEN_BUBBLE_TEST_ACCESS
     friend struct ReplayPlayerTestAccess;
 #endif
+    // The loaded replay's simulation rules version (its header), handed to
+    // each playback instance: an older one keeps the motion it was recorded with.
+    int rulesVersion_ = 0;
 };
 
 #endif // REPLAY_PLAYER_H

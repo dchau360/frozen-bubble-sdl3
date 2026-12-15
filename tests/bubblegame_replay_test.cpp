@@ -447,6 +447,10 @@ static void CaptureLiveSteps(BubbleGame& game, int playerCount,
         rec.startBubbleIds.push_back(CollectBubbleIds(game, seat));
     }
 
+    // Steps without a scripted clock run on a synthetic 60 fps one: a tight
+    // loop on SDL_GetTicks() would see no time pass, and the real-time timers
+    // (bot think, hurry) would never move.
+    Uint32 liveClock = SDL_GetTicks() + 1000;
     for (const StepScript& s : script) {
         FrozenBubble::Instance()->deltaScale = s.deltaScale;
         BubbleArray& p0 = BubbleGameTestAccess::player(game, 0);
@@ -460,10 +464,13 @@ static void CaptureLiveSteps(BubbleGame& game, int playerCount,
             NetworkClient* nc = NetworkClient::Instance();
             for (const std::string& wire : s.inboundWire) nc->QueueGameMessage(wire);
         }
-        if (s.syntheticClock)
+        if (s.syntheticClock) {
+            liveClock = s.gameClockMs;
             BubbleGameTestAccess::advanceSimulationAtScale(game, s.deltaScale, s.gameClockMs);
-        else
-            game.AdvanceSimulation();
+        } else {
+            liveClock += 17;
+            BubbleGameTestAccess::advanceSimulationAtScale(game, s.deltaScale, liveClock);
+        }
         for (int seat = 0; seat < playerCount; ++seat)
             rec.steps.push_back(CaptureStep(game, seat));
         rec.liveHashes.push_back(CaptureCanonicalStateHash(game));
