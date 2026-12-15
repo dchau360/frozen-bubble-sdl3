@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.4.171
+
+- **Pick start level works on phones and tablets.** The screen only took typed digits, so a tap just started level 1. It now has -10, -1, +1, +10 and START buttons, and in the browser on a phone or tablet it asks for the level in a popup as it opens. On a keyboard, LEFT/RIGHT step by 1 and UP/DOWN by 10.
+
 ## v2.4.170
 
 - **Typing in lobby chat no longer starts or leaves the game.** In the expanded chat field, an "s" started the room's game for the host and a "p" left the room. Letters typed into any menu field now stay in the field.
