@@ -1036,6 +1036,10 @@ private:
     // 0 in live play; a replay's simRulesVersion during playback. Below 2 the
     // simulation keeps the old once-per-step motion (MotionRealFrames()).
     int playbackRulesVersion = 0;
+    // Rules version 2 also fixed the mini boards' launch: from the cannon's
+    // centre (it started 8px left of it) at half speed. Older replays keep
+    // the launch they were recorded with.
+    bool MiniLaunchFixed() const { return playbackRulesVersion == 0 || playbackRulesVersion >= 2; }
     float MotionRealFrames() const {
         return (playbackRulesVersion != 0 && playbackRulesVersion < 2) ? -1.0f : stepRealFrames;
     }

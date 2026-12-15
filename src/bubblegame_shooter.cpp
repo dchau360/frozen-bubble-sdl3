@@ -64,7 +64,10 @@ void BubbleGame::LaunchBubble(BubbleArray &bArray) {
     float startX = (float)bArray.curLaunchRct.x;
     float startY = (float)bArray.curLaunchRct.y;
     bool isMiniLaunch = (currentSettings.playerCount >= 3 && bArray.playerAssigned >= 1);
+    const bool miniFixed = isMiniLaunch && MiniLaunchFixed();
+    if (miniFixed) startX += kMiniLaunchInset;
     singleBubbles.push_back({bArray.playerAssigned, bArray.curLaunch, startX, startY, startX, startY, {(int)startX, (int)startY}, {}, bArray.shooterSprite.angle, false, true, bArray.leftLimit, bArray.rightLimit, bArray.topLimit, lowGfx, isMiniLaunch ? 16 : 32});
+    if (miniFixed) singleBubbles.back().speedScale = 0.5f;
     PickNextBubble(bArray);
     FrozenBubble::Instance()->totalBubbles++;
     // Stats: count shots for locally-owned arrays only (remote arrays sync via 'S').

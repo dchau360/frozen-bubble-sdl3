@@ -33,6 +33,11 @@
 #include <utility>
 #include <vector>
 
+// A mini board's launch rect is laid out for a full-size bubble (it is drawn
+// at 32px); a 16px shot leaves from its centre, half a mini bubble in, as the
+// original's (left + right) / 2 - BUBBLE_SIZE / 2 with the size halved puts it.
+constexpr int kMiniLaunchInset = 8;
+
 inline int LaunchSubstepCount(int bubbleSize, float deltaScale) {
     if (!std::isfinite(deltaScale) || deltaScale <= 0.0f) return 1;
     const float distance = static_cast<float>(BUBBLE_SPEED) * deltaScale;
@@ -83,6 +88,11 @@ struct SingleBubble {
     // Fired with the swap button: the pocketed bubble. Drawing only (the
     // ring BubbleGame::DrawSwapShotRing puts round it in flight).
     bool swapShot = false;
+    // Launch speed relative to BUBBLE_SPEED: 0.5 on a 3-5 player game's mini
+    // boards, as the original halves $BUBBLE_SPEED with the bubble size
+    // there (iter_players). Mini shots used to fly at full speed, twice as
+    // fast for their board.
+    float speedScale = 1.0f;
     float speedX = 0, speedY = 0, genSpeed = 0; // used for falling bubbles
     bool chainExists = false; // enable chain reaction animation
     SDL_Point chainDest = {}; //where to land when chain reacting
@@ -133,8 +143,8 @@ struct SingleBubble {
             oldPosX = posX;
             oldPosY = posY;
 
-            float dx = ((float)BUBBLE_SPEED) * cosf(direction) * ds;
-            float dy = ((float)BUBBLE_SPEED) * sinf(direction) * ds;
+            float dx = ((float)BUBBLE_SPEED) * speedScale * cosf(direction) * ds;
+            float dy = ((float)BUBBLE_SPEED) * speedScale * sinf(direction) * ds;
 
             // Update float positions
             posX += dx;  // Move in direction of angle (cos gives correct sign)

@@ -6,6 +6,7 @@
 #include "platform.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <limits>
 #include <map>
@@ -1765,6 +1766,39 @@ int main() {
         // A continued run no longer reaches any highscore table (user
         // decision), for the rest of the run.
         CHECK(!BubbleGameTestAccess::runCounts(game));
+    }
+
+    // A 3-5 player game's mini boards launch from the cannon's centre, half
+    // a mini bubble in from the full-size launch rect, at half speed, as the
+    // original does. They used to leave 8px left of centre at full speed.
+    {
+        BubbleGame game(renderer);
+        SetupSettings setup;
+        setup.playerCount = 4;
+        setup.localMultiplayer = true;
+        setup.randomLevels = true;
+        game.NewGame(setup);
+        BubbleArray& mini = BubbleGameTestAccess::player(game, 1);
+        singleBubbles.clear();
+        mini.shooterSprite.angle = (float)PI / 2.0f;
+        BubbleGameTestAccess::launch(game, 1);
+        CHECK(!singleBubbles.empty());
+        if (!singleBubbles.empty()) {
+            const SingleBubble& b = singleBubbles.back();
+            CHECK(b.bubbleSize == 16);
+            CHECK(b.speedScale == 0.5f);
+            // Straight up from there runs down the board's middle.
+            CHECK(std::fabs(b.posX + 8 - (mini.leftLimit + mini.rightLimit) / 2.0f) < 0.5f);
+        }
+        // The centre board is full size and unchanged.
+        singleBubbles.clear();
+        BubbleArray& centre = BubbleGameTestAccess::player(game, 0);
+        BubbleGameTestAccess::launch(game, 0);
+        if (!singleBubbles.empty()) {
+            CHECK(singleBubbles.back().speedScale == 1.0f);
+            CHECK(singleBubbles.back().posX == (float)centre.curLaunchRct.x);
+        }
+        singleBubbles.clear();
     }
 
     // The run's shot count: every shot from the local board counts, and it

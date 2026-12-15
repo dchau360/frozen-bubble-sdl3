@@ -245,7 +245,7 @@ int BestFollowUpScore(const Grid &grid, int nextColour) {
 bool PredictLanding(BubbleArray &board, float angle, int colour, bool isMini,
                     int *row, int *col) {
     const int bubbleSize = isMini ? 16 : 32;
-    const float startX = static_cast<float>(board.curLaunchRct.x);
+    const float startX = static_cast<float>(board.curLaunchRct.x + (isMini ? kMiniLaunchInset : 0));
     const float startY = static_cast<float>(board.curLaunchRct.y);
 
     SingleBubble probe{board.playerAssigned, colour, startX, startY, startX, startY,
@@ -253,6 +253,7 @@ bool PredictLanding(BubbleArray &board, float angle, int colour, bool isMini,
                        false, true, board.leftLimit, board.rightLimit, board.topLimit,
                        false, bubbleSize};
     probe.simulated = true;
+    if (isMini) probe.speedScale = 0.5f;
 
     const int substeps = LaunchSubstepCount(bubbleSize, 1.0f);
     const float subscale = 1.0f / static_cast<float>(substeps);

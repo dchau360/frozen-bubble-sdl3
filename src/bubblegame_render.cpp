@@ -706,7 +706,7 @@ static void DrawAimGuide(SDL_Renderer* rend, const BubbleArray& bArray, bool isM
     const int ROW_SIZE = BUBBLE_SIZE * 7 / 8;
     const float speed = (float)(BUBBLE_SPEED);  // 5 pixels/step
 
-    float px = (float)bArray.curLaunchRct.x;
+    float px = (float)bArray.curLaunchRct.x + (isMini ? kMiniLaunchInset : 0);
     float py = (float)bArray.curLaunchRct.y;
     float angle = bArray.shooterSprite.angle;
     // The preview is re-simulated from scratch every frame, so it must be a pure
