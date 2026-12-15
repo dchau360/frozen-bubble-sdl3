@@ -37,6 +37,31 @@ struct MainMenuTestAccess {
         menu.networkHost[0] = '\0';
         return menu.networkHost;
     }
+    static std::string& level(MainMenu& menu) {
+        menu.showingNetPanel = false;
+        menu.showingLevelPanel = true;
+        menu.runDelay = false;
+        menu.levelInput.clear();
+        return menu.levelInput;
+    }
+    static void closeLevel(MainMenu& menu) { menu.showingLevelPanel = false; }
+    static char* joinCreator(MainMenu& menu) {
+        menu.showingNetPanel = true;
+        menu.networkInLobby = true;
+        menu.networkInputMode = 3;
+        menu.networkJoinCreator[0] = '\0';
+        return menu.networkJoinCreator;
+    }
+    static char* port(MainMenu& menu) {
+        menu.showingNetPanel = true;
+        menu.networkInLobby = false;
+        menu.networkInputMode = 9;
+        menu.networkManualFieldIndex = 1;
+        menu.networkFieldEditing = true;
+        menu.networkPortText[0] = '\0';
+        return menu.networkPortText;
+    }
+    static int portValue(MainMenu& menu) { return menu.networkPort; }
     static bool errorShown(MainMenu& menu) { return !menu.connectErrorMsg.empty(); }
     static void closeSPName(MainMenu& menu) { menu.spNamePrompt = false; }
     static char* accountPin(MainMenu& menu) {
@@ -74,6 +99,14 @@ static void type(Editor& editor, const char* text) {
 }
 
 template<class Editor>
+static void press(Editor& editor, SDL_Keycode key) {
+    SDL_Event event{};
+    event.type = SDL_EVENT_KEY_DOWN;
+    event.key.key = key;
+    editor.HandleInput(&event);
+}
+
+template<class Editor>
 static void backspace(Editor& editor) {
     SDL_Event event{};
     event.type = SDL_EVENT_KEY_DOWN;
@@ -105,6 +138,22 @@ int main() {
         menutext::Set(wide, "1234567890");
         CHECK(std::string(buf) == "1234567");
         CHECK(!menutext::UsesBrowserPrompt());
+        // The std::string form, and CsvText (a highscore name): no commas.
+        std::string name;
+        const menutext::StrField csv{&name, 11, menutext::Chars::CsvText};
+        menutext::Append(csv, u8"a,b\nc界界界");
+        CHECK(name == u8"abc界界");  // a third 界 would pass 11 bytes
+        menutext::Append(csv, "\b");
+        CHECK(name == u8"abc界");
+        menutext::Backspace(csv);
+        CHECK(name == "abc");
+        CHECK(menutext::KeyChar(menutext::Chars::Digits, SDLK_KP_4) == '4');
+        CHECK(menutext::KeyChar(menutext::Chars::Digits, SDLK_KP_0) == '0');
+        CHECK(menutext::KeyChar(menutext::Chars::Digits, SDLK_KP_9) == '9');
+        CHECK(menutext::KeyChar(menutext::Chars::Digits, SDLK_A) == 0);
+        CHECK(menutext::KeyChar(menutext::Chars::Name, SDLK_Q) == 'q');
+        CHECK(menutext::KeyChar(menutext::Chars::Host, SDLK_PERIOD) == '.');
+        CHECK(menutext::KeyChar(menutext::Chars::Any, SDLK_Q) == 0);
         CHECK(!menutext::Prompt(wide, "x", ""));
         CHECK(std::string(buf) == "1234567");
     }
@@ -183,6 +232,41 @@ int main() {
             menu->HandleInput(&event);
         }
         CHECK(std::string(chatBuf) == "h");
+
+        // The level picker: digits from text input (an IME's '\b' too) and,
+        // with no text input running as here, from the keys; at most 3.
+        // It used to take a digit from both, so a desktop keypress went in twice.
+        std::string& level = MainMenuTestAccess::level(*menu);
+        type(*menu, "1a2\b3");
+        CHECK(level == "13");
+        press(*menu, SDLK_5);
+        CHECK(level == "135");
+        press(*menu, SDLK_KP_7);
+        CHECK(level == "135");
+        backspace(*menu);
+        CHECK(level == "13");
+        MainMenuTestAccess::closeLevel(*menu);
+
+        // Join by creator: a name, typed or keyed (it used to take keys only,
+        // so a soft keyboard could not type into it).
+        char* creator = MainMenuTestAccess::joinCreator(*menu);
+        type(*menu, "bo b!");
+        press(*menu, SDLK_X);
+        CHECK(std::string(creator) == "bobx");
+        backspace(*menu);
+        CHECK(std::string(creator) == "bob");
+        // Letters there are text, never the lobby's shortcuts.
+        press(*menu, SDLK_C);
+        CHECK(std::string(creator) == "bobc");
+
+        // The port: digits (typed now too, for a soft keyboard), never past 65535.
+        char* portBuf = MainMenuTestAccess::port(*menu);
+        type(*menu, "70000");
+        CHECK(std::string(portBuf) == "7000");
+        CHECK(MainMenuTestAccess::portValue(*menu) == 7000);
+        backspace(*menu);
+        type(*menu, "x1");
+        CHECK(MainMenuTestAccess::portValue(*menu) == 7001);
 
         // The lobby dock also supports Backspace outside its expanded editor.
         char* dock = MainMenuTestAccess::edit(*menu, 0);

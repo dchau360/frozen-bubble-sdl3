@@ -251,6 +251,9 @@ private:
     menutext::Field NetNickField();
     menutext::Field NetHostField();
     bool ActiveNetTextField(menutext::Field& out);
+    void AfterNetTextEdit(const menutext::Field& field);
+    menutext::StrField LevelField();  // the pick-a-level panel's digits
+    bool TextFieldTyping();
     static constexpr SDL_Rect kNetFieldArea = {160, 152, 320, 20};
     bool MenuEditingKey(SDL_Event *e);
     bool KeysPanelKey(SDL_Event *e);
@@ -477,6 +480,7 @@ private:
     int serverPid = -1;
     char networkHost[256] = "127.0.0.1";
     int networkPort = 1511;
+    char networkPortText[8] = "";  // the port's digits while its field is open
     int networkInputMode = 0; // 0 = lobby main, 1 = port input, 2 = host/join choice, 3 = join game, 4 = chat input, 5 = username input, 6 = create confirm, 11 = pre-lobby nickname
     bool networkFieldEditing = false; // True when keyboard is open for host/port field
     int networkManualFieldIndex = 0;  // 0=host, 1=port, 2=connect (for manual-entry form navigation)
