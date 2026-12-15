@@ -40,7 +40,8 @@ void MainMenu::ContinueSoloStart(int mode) {
             showingLevelPanel = true;
             levelInput.clear();
             runDelay = false;
-            SDL_StartTextInput(SDL_GetKeyboardFocus());
+            menutext::Open(const_cast<SDL_Renderer*>(renderer), kLevelBoxRect);
+            if (menutext::UsesBrowserPrompt()) PromptLevelPick();
             break;
         case 6:  // mp_training: ask chain reaction then start
             showingSPPanel = false;

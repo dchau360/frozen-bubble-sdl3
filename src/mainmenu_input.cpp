@@ -337,6 +337,55 @@ void MainMenu::AfterNetTextEdit(const menutext::Field& field) {
     }
 }
 
+// The pick-a-level panel's own keys, which its buttons send too: LEFT/RIGHT
+// step the level by 1 and UP/DOWN by 10 (held, they repeat), and SPACE --
+// what a tap on the number sends -- asks for one: a browser prompt on a touch
+// browser, which has no keyboard, or the soft keyboard again elsewhere.
+bool MainMenu::LevelPanelKey(SDL_Keycode key) {
+    int step = 0;
+    if (key == SDLK_LEFT) step = -1;
+    else if (key == SDLK_RIGHT) step = 1;
+    else if (key == SDLK_DOWN) step = -10;
+    else if (key == SDLK_UP) step = 10;
+    if (step) {
+        const int cur = levelInput.empty() ? pickedStartLevel : SDL_atoi(levelInput.c_str());
+        levelInput = std::to_string(std::clamp(cur + step, 1, kPickLevelMax));
+        AudioMixer::Instance()->PlaySFX("menu_change");
+        return true;
+    }
+    if (key == SDLK_SPACE) {
+        if (menutext::UsesBrowserPrompt()) {
+            PromptLevelPick();
+        } else {
+            menutext::Open(const_cast<SDL_Renderer*>(renderer), kLevelBoxRect);
+        }
+        return true;
+    }
+    return false;
+}
+
+// Starts the game at the level shown (the typed one, or the last picked when
+// nothing is typed), after the panel's short delay.
+void MainMenu::ConfirmLevelPick() {
+    if (!levelInput.empty())
+        pickedStartLevel = std::clamp(SDL_atoi(levelInput.c_str()), 1, kPickLevelMax);
+    AudioMixer::Instance()->PlaySFX("menu_selected");
+    delayTime = 60;
+    runDelay = true;
+}
+
+// A touch browser has no keyboard, so the level is asked in a browser prompt:
+// a number starts the game there, Cancel (or nothing usable) leaves the panel
+// and its buttons up.
+void MainMenu::PromptLevelPick() {
+    std::string typed;
+    const menutext::StrField field{&typed, 3, menutext::Chars::Digits};
+    if (menutext::Prompt(field, "Start at level (1-100):", "") && SDL_atoi(typed.c_str()) >= 1) {
+        levelInput = typed;
+        ConfirmLevelPick();
+    }
+}
+
 menutext::StrField MainMenu::LevelField() {
     return {&levelInput, 3, menutext::Chars::Digits};
 }
@@ -380,6 +429,7 @@ bool MainMenu::MenuEditingKey(SDL_Event *e) {
 #endif
             }
             if (showingLevelPanel && !runDelay && menutext::HandleEdit(LevelField(), e)) return true;
+            if (showingLevelPanel && !runDelay && LevelPanelKey(e->key.key)) return true;
             if(e->key.repeat) return true;
 
             // A key typed into a field. With text input running the character
@@ -1905,16 +1955,7 @@ void MainMenu::GameRoomHostReturn(NetworkClient *netClient, GameRoom *currentGam
 
 void MainMenu::MenuReturnKey() {
                     if (showingLevelPanel && !runDelay) {
-                        // Confirm level selection
-                        if (!levelInput.empty()) {
-                            int lv = std::stoi(levelInput);
-                            if (lv < 1) lv = 1;
-                            if (lv > 100) lv = 100;
-                            pickedStartLevel = lv;
-                        }
-                        AudioMixer::Instance()->PlaySFX("menu_selected");
-                        delayTime = 60;
-                        runDelay = true;
+                        ConfirmLevelPick();
                         return;
                     }
                     if (showingNetPanel && networkInLobby && networkInputMode == 0) {

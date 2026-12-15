@@ -705,28 +705,69 @@ void MainMenu::OptPanelRender() {
 
 void MainMenu::LevelPanelRender() {
     if (!showingLevelPanel) return;
+    auto* rend = const_cast<SDL_Renderer*>(renderer);
 
-    panelTapRows.clear();
-    panelTapSelection = nullptr;
-    panelTapSubSelection = nullptr;
+    { SDL_FRect fr = ToFRect(voidPanelRct); SDL_RenderTexture(rend, voidPanelBG, nullptr, &fr); };
 
-    char txt[256];
-    int maxLevel = 100;
-    snprintf(txt, sizeof(txt),
-        "Pick start level\n\n"
-        "Enter level (1-%d):\n\n"
-        "%s_",
-        maxLevel, levelInput.c_str());
-    panelText.UpdateText(const_cast<SDL_Renderer*>(renderer), txt, 0);
-    panelText.UpdatePosition({(640/2) - (panelText.Coords()->w / 2), (480/2) - 80});
+    auto text = [&](const char* label, SDL_Rect in, SDL_Color color, int size) {
+        panelText.UpdateStyle(size, TTF_STYLE_NORMAL);
+        panelText.UpdateColor(color, menulist::kTextShadow);
+        panelText.UpdateText(rend, label, 0);
+        panelText.UpdatePosition({in.x + (in.w - panelText.Coords()->w) / 2,
+                                  in.y + (in.h - panelText.Coords()->h) / 2});
+        SDL_FRect r = ToFRect(*panelText.Coords());
+        SDL_RenderTexture(rend, panelText.Texture(), nullptr, &r);
+    };
+    auto button = [&](SDL_Rect r, const char* label, bool focus) {
+        menulist::SetDrawColor(rend, focus ? menulist::kButtonFocus : menulist::kButtonFill, 255);
+        SDL_FRect fr = ToFRect(r);
+        SDL_RenderFillRect(rend, &fr);
+        SDL_SetRenderDrawColor(rend, menulist::kGold.r, menulist::kGold.g, menulist::kGold.b, 255);
+        if (focus) SDL_RenderRect(rend, &fr);
+        text(label, r, focus ? menulist::kGold : menulist::kText, 16);
+    };
 
-    { SDL_FRect fr = ToFRect(voidPanelRct); SDL_RenderTexture(const_cast<SDL_Renderer*>(renderer), voidPanelBG, nullptr, &fr); };
-    { SDL_FRect fr = ToFRect(*panelText.Coords()); SDL_RenderTexture(const_cast<SDL_Renderer*>(renderer), panelText.Texture(), nullptr, &fr); };
+    char title[48];
+    snprintf(title, sizeof(title), "Pick start level (1-%d)", kPickLevelMax);
+    text(title, {voidPanelRct.x, voidPanelRct.y + 40, voidPanelRct.w, 30}, menulist::kGold, 18);
+    text(runDelay ? "Starting..." : "Type it, or step with the buttons",
+         {voidPanelRct.x, voidPanelRct.y + 72, voidPanelRct.w, 24}, menulist::kText, 13);
+
+    // The number, in a box that a tap types into.
+    SDL_FRect box = ToFRect(kLevelBoxRect);
+    menulist::SetDrawColor(rend, menulist::kDeepFill, 255);
+    SDL_RenderFillRect(rend, &box);
+    SDL_SetRenderDrawColor(rend, menulist::kGold.r, menulist::kGold.g, menulist::kGold.b, 255);
+    SDL_RenderRect(rend, &box);
+    char num[16];
+    if (levelInput.empty()) snprintf(num, sizeof(num), "%d", pickedStartLevel);
+    else snprintf(num, sizeof(num), "%s_", levelInput.c_str());
+    text(num, kLevelBoxRect, levelInput.empty() ? menulist::kMuted : menulist::kGold, 24);
+
+    // Every button shares one tap index with its own key pinned to it, so a
+    // tap acts straight away (HandlePanelTap's same-row path): stepping a
+    // number should not take two taps a step.
+    BeginPanelTapRows(&levelPanelTapSel);
+    AddPanelTapRow(0, kLevelBoxRect, -1, false, SDLK_SPACE);
+    static const struct { const char* label; SDL_Keycode key; } kSteps[] = {
+        {"-10", SDLK_DOWN}, {"-1", SDLK_LEFT}, {"+1", SDLK_RIGHT}, {"+10", SDLK_UP}};
+    for (int i = 0; i < 4; ++i) {
+        const SDL_Rect r = {185 + i * 70, 292, 60, 32};
+        button(r, kSteps[i].label, false);
+        AddPanelTapRow(0, r, -1, false, kSteps[i].key);
+    }
+    const SDL_Rect start = {250, 336, 140, 32};
+    button(start, "START", true);
+    AddPanelTapRow(0, start, -1, false, SDLK_RETURN);
+
+    menulist::DrawFooterHint(rend, panelText,
+        "TYPE A LEVEL   LEFT/RIGHT: 1   UP/DOWN: 10   ENTER: START   ESC: BACK");
+    panelText.UpdateStyle(15, TTF_STYLE_NORMAL);
 
     if (runDelay) {
         if (delayTime == 0) {
             showingLevelPanel = false;
-            SDL_StopTextInput(SDL_GetKeyboardFocus());
+            menutext::Close();
             SetupNewGame(5);  // mode 5 = pick_start_level
         } else {
             delayTime--;

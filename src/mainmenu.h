@@ -400,6 +400,12 @@ private:
     std::string levelInput;
     int pickedStartLevel = 1;
     void LevelPanelRender();
+    bool LevelPanelKey(SDL_Keycode key);
+    void ConfirmLevelPick();
+    void PromptLevelPick();
+    static constexpr int kPickLevelMax = 100;
+    static constexpr SDL_Rect kLevelBoxRect = {260, 236, 120, 40};  // the number, tappable
+    int levelPanelTapSel = 0;  // one tap index for every button: a tap acts at once
 
     //Keys panel render
     bool showingKeysPanel = false;
