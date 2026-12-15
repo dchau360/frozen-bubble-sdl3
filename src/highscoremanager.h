@@ -162,6 +162,9 @@ private:
     int textTickWait = TEXTANIM_TICKSPEED;
 
     bool awaitKeyType = false, showTick = true;
+    bool namePromptPending = false;  // web touch: ask in a browser prompt next frame
+    void FinishNameEntry();
+    void NameEdited(size_t before);  // feedback after an edit to newName
 
     HighscoreManager(SDL_Renderer *rend);
     ~HighscoreManager();

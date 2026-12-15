@@ -22,7 +22,7 @@
 #include "frozenbubble.h"
 #include "ttftext.h"
 #include "platform.h"
-#include "textinput.h"
+#include "menutextinput.h"
 #include "menulist.h"
 #include "worldscores.h"
 
@@ -1140,10 +1140,67 @@ void HighscoreManager::ShowNewScorePanel(int mode) {
     newName.clear();
     panelText.UpdateText(rend, "Congratulations!\n\nYou got a high score!\n\nEnter name:            \n", 0);
     panelText.UpdatePosition({(640/2) - (panelText.Coords()->w / 2), (480/2) - 120});
-    SDL_StartTextInput(SDL_GetRenderWindow(rend));
+    menutext::Open(rend, voidPanelRct);
+    // The web build on a touch device has no keyboard to type with, so the
+    // first frame of the panel asks in a browser prompt instead (RenderPanel).
+    namePromptPending = menutext::UsesBrowserPrompt();
+}
+
+static menutext::StrField NewNameField(std::string& name);
+
+// Saves the typed name to the most recent new high score entry -- in
+// whichever table CheckAndAddScore() actually added it to, not necessarily
+// whichever is on screen if the player switched tables while this was up.
+// An empty name keeps the entry's default.
+void HighscoreManager::FinishNameEntry() {
+    std::vector<HighscoreData>& scores = levelsetScores[pendingHighscoreTrack];
+    const HighscoreData* named = nullptr;
+    for (int i = (int)scores.size() - 1; i >= 0; i--) {
+        if (scores[i].newHighscore) {
+            named = &scores[i];
+            if (!newName.empty()) {
+                scores[i].name = newName;
+                scores[i].RefreshTextStatus(rend, highscoreFont);
+            }
+            scores[i].newHighscore = false;
+            break;
+        }
+    }
+    newName.clear();
+    awaitKeyType = false;
+    namePromptPending = false;
+    menutext::Close();
+    SaveNewHighscores();
+    if (named) SelectLocalEntry(named);
+}
+
+// The name typed for a new local highscore: up to 11 bytes of any text but a
+// comma, which would split the CSV row it is saved in.
+static menutext::StrField NewNameField(std::string& name) {
+    return {&name, 11, menutext::Chars::CsvText};
+}
+
+void HighscoreManager::NameEdited(size_t before) {
+    if (newName.size() > before) {
+        std::string nam = newName + "|";
+        nameInput.UpdateText(rend, nam.c_str(), 0);
+        showTick = true;
+        textTickWait = TEXTANIM_TICKSPEED + 10;
+        AudioMixer::Instance()->PlaySFX("typewriter");
+    } else if (newName.size() < before) {
+        AudioMixer::Instance()->PlaySFX("typewriter");
+    } else {
+        AudioMixer::Instance()->PlaySFX("stick");  // full, empty, or nothing it takes
+    }
 }
 
 void HighscoreManager::RenderPanel() {
+    if (awaitKeyType && namePromptPending) {
+        namePromptPending = false;
+        menutext::Prompt(NewNameField(newName), "Your name for the high score table:", "");
+        FinishNameEntry();
+        return;
+    }
     { SDL_FRect fr = ToFRect(voidPanelRct); SDL_RenderTexture(rend, voidPanelBG, nullptr, &fr); }
     { SDL_FRect fr = ToFRect(*panelText.Coords()); SDL_RenderTexture(rend, panelText.Texture(), nullptr, &fr); }
 
@@ -1194,12 +1251,10 @@ void HighscoreManager::HandleInput(SDL_Event *e){
     switch(e->type) {
         case SDL_EVENT_KEY_DOWN:
             // Android's IME may deliver single-press backspace with repeat=1.
-            if (awaitKeyType && e->key.key == SDLK_BACKSPACE) {
-                if (newName.size() == 0) AudioMixer::Instance()->PlaySFX("stick");
-                else {
-                    BackspaceUtf8(newName);
-                    AudioMixer::Instance()->PlaySFX("typewriter");
-                }
+            if (awaitKeyType && (e->key.key == SDLK_BACKSPACE || e->key.key == SDLK_DELETE)) {
+                const size_t before = newName.size();
+                menutext::Backspace(NewNameField(newName));
+                NameEdited(before);
                 break;
             }
             if(e->key.repeat) break;
@@ -1232,35 +1287,14 @@ void HighscoreManager::HandleInput(SDL_Event *e){
                         // Cancel name entry - keep any previously entered name
                         awaitKeyType = false;
                         newName.clear();
-                        SDL_StopTextInput(SDL_GetRenderWindow(rend));
+                        menutext::Close();
                         SaveNewHighscores();
                     }
                     FrozenBubble::Instance()->currentState = TitleScreen;
                     break;
                 case SDLK_RETURN:
                     if (awaitKeyType) {
-                        // Save entered name to most recent new high score entry
-                        // -- in whichever table CheckAndAddScore() actually
-                        // added it to, not necessarily whichever is on screen
-                        // if the player switched tables while this was up.
-                        std::vector<HighscoreData>& scores = levelsetScores[pendingHighscoreTrack];
-                        const HighscoreData* named = nullptr;
-                        for (int i = (int)scores.size() - 1; i >= 0; i--) {
-                            if (scores[i].newHighscore) {
-                                named = &scores[i];
-                                if (!newName.empty()) {
-                                    scores[i].name = newName;
-                                    scores[i].RefreshTextStatus(rend, highscoreFont);
-                                }
-                                scores[i].newHighscore = false;
-                                break;
-                            }
-                        }
-                        newName.clear();
-                        awaitKeyType = false;
-                        SDL_StopTextInput(SDL_GetRenderWindow(rend));
-                        SaveNewHighscores();
-                        if (named) SelectLocalEntry(named);
+                        FinishNameEntry();
                         break;
                     }
                     // In the world view ENTER presses the focused button.
@@ -1282,15 +1316,6 @@ void HighscoreManager::HandleInput(SDL_Event *e){
                         break;
                     }
                     if (!awaitKeyType) FrozenBubble::Instance()->currentState = TitleScreen;
-                    break;
-                case SDLK_BACKSPACE:
-                    if (awaitKeyType) {
-                        if(newName.size() == 0) AudioMixer::Instance()->PlaySFX("stick");
-                        else {
-                            BackspaceUtf8(newName);
-                            AudioMixer::Instance()->PlaySFX("typewriter");
-                        }
-                    }
                     break;
                 case SDLK_UP:
                 case SDLK_DOWN:
@@ -1324,24 +1349,10 @@ void HighscoreManager::HandleInput(SDL_Event *e){
             break;
         case SDL_EVENT_TEXT_INPUT:
             if (!awaitKeyType) break;
-            if (newName.size() < 11){
-                bool added = false;
-                for (const char* p = e->text.text; p && *p; ++p) {
-                    if (*p == ',' || *p == '\r' || *p == '\n') continue;
-                    if (newName.size() >= 11) break;
-                    newName += *p;
-                    added = true;
-                }
-                if (added) {
-                    std::string nam = newName + "|";
-                    nameInput.UpdateText(rend, nam.c_str(), 0);
-                    showTick = true;
-                    textTickWait = TEXTANIM_TICKSPEED + 10;
-                    AudioMixer::Instance()->PlaySFX("typewriter");
-                }
-            }
-            else {
-                AudioMixer::Instance()->PlaySFX("stick");
+            {
+                const size_t before = newName.size();
+                menutext::Append(NewNameField(newName), e->text.text);
+                NameEdited(before);
             }
             break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:

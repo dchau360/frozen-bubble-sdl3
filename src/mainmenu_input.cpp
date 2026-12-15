@@ -220,6 +220,7 @@ void MainMenu::HandleInput(SDL_Event *e){
                                 // No game selected, enter manual join mode
                                 networkInputMode = 3;
                                 networkJoinCreator[0] = '\0';
+                                menutext::Open(const_cast<SDL_Renderer*>(renderer), kNetFieldArea);
                                 SDL_Log("Enter creator name to join their game");
                             }
                         }
@@ -309,29 +310,52 @@ bool MainMenu::ActiveNetTextField(menutext::Field& out) {
         out = {networkUsername, sizeof(networkUsername), 31, menutext::Chars::Any};
         return true;
     }
+    if (networkInLobby && networkInputMode == 3) {
+        out = {networkJoinCreator, sizeof(networkJoinCreator), sizeof(networkJoinCreator) - 1,
+               menutext::Chars::Name};
+        return true;
+    }
     if (!networkInLobby && networkInputMode == 8 && networkFieldEditing && networkManualFieldIndex == 0) {
         out = NetHostField();
+        return true;
+    }
+    if (!networkInLobby && networkInputMode == 9 && networkFieldEditing && networkManualFieldIndex == 1) {
+        out = {networkPortText, sizeof(networkPortText), 5, menutext::Chars::Digits};
         return true;
     }
     return false;
 }
 
+// What an edit to a net field changes besides its text: typing a host clears
+// the last connect error, and the port's digits are the port (never past
+// 65535: a digit that would go over is refused).
+void MainMenu::AfterNetTextEdit(const menutext::Field& field) {
+    if (field.buf == networkHost) connectErrorMsg.clear();
+    if (field.buf == networkPortText) {
+        while (SDL_atoi(networkPortText) > 65535) menutext::Backspace(field);
+        networkPort = SDL_atoi(networkPortText);
+    }
+}
+
+menutext::StrField MainMenu::LevelField() {
+    return {&levelInput, 3, menutext::Chars::Digits};
+}
+
+// True while a menu text field is taking keys: then letters and digits are
+// text, never the screen's single-key shortcuts (S starts the room's game, P
+// leaves the room).
+bool MainMenu::TextFieldTyping() {
+    menutext::Field field;
+    return ActiveNetTextField(field) || (showingLevelPanel && !runDelay);
+}
+
 void MainMenu::MenuTextInputEvent(SDL_Event *e) {
             menutext::Field field;
             if (ActiveNetTextField(field)) {
-                if (field.buf == networkHost) connectErrorMsg.clear();
                 menutext::Append(field, e->text.text);
+                AfterNetTextEdit(field);
             }
-            // Handle virtual keyboard digit input for level selection panel
-            if (showingLevelPanel && !runDelay && e->text.text) {
-                for (const char* p = e->text.text; *p; ++p) {
-                    if (*p == '\b') {
-                        if (!levelInput.empty()) levelInput.pop_back();
-                    } else if (*p >= '0' && *p <= '9' && levelInput.size() < 3) {
-                        levelInput += *p;
-                    }
-                }
-            }
+            if (showingLevelPanel && !runDelay) menutext::HandleEdit(LevelField(), e);
 }
 
 bool MainMenu::MenuEditingKey(SDL_Event *e) {
@@ -341,8 +365,8 @@ bool MainMenu::MenuEditingKey(SDL_Event *e) {
             menutext::Field field;
             if (ActiveNetTextField(field)) {
                 if (e->key.key == SDLK_BACKSPACE || e->key.key == SDLK_DELETE) {
-                    if (field.buf == networkHost) connectErrorMsg.clear();
                     menutext::Backspace(field);
+                    AfterNetTextEdit(field);
                     return true;
                 }
 #ifdef __WASM_PORT__
@@ -355,34 +379,32 @@ bool MainMenu::MenuEditingKey(SDL_Event *e) {
                 }
 #endif
             }
+            if (showingLevelPanel && !runDelay && menutext::HandleEdit(LevelField(), e)) return true;
             if(e->key.repeat) return true;
 
-            // Handle network panel text input
-            if (showingNetPanel && networkInLobby && networkInputMode == 3) {
-                // Join creator name input
-                if ((e->key.key >= SDLK_A && e->key.key <= SDLK_Z) ||
-                    (e->key.key >= SDLK_0 && e->key.key <= SDLK_9)) {
-                    size_t len = strlen(networkJoinCreator);
-                    if (len < 31) {
-                        if (e->key.key >= SDLK_A && e->key.key <= SDLK_Z) {
-                            networkJoinCreator[len] = 'a' + (e->key.key - SDLK_A);
-                        } else {
-                            networkJoinCreator[len] = '0' + (e->key.key - SDLK_0);
+            // A key typed into a field. With text input running the character
+            // also arrives as TEXT_INPUT, which is what adds it; without (a TV
+            // remote's digits, a field that opened no IME) the key adds it here.
+            // Either way the key goes no further while a field is open, so a
+            // letter typed in chat is never a lobby shortcut.
+            if (TextFieldTyping()) {
+                const SDL_Keycode k = e->key.key;
+                const bool passes = k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_ESCAPE ||
+                                    k == SDLK_AC_BACK || k == SDLK_TAB || k == SDLK_UP ||
+                                    k == SDLK_DOWN || k == SDLK_LEFT || k == SDLK_RIGHT;
+                if (!passes) {
+                    if (!SDL_TextInputActive(SDL_GetKeyboardFocus())) {
+                        if (ActiveNetTextField(field)) {
+                            if (const char c = menutext::KeyChar(field.chars, k)) {
+                                const char typed[2] = {c, '\0'};
+                                menutext::Append(field, typed);
+                                AfterNetTextEdit(field);
+                            }
+                        } else if (const char c = menutext::KeyChar(menutext::Chars::Digits, k)) {
+                            const char typed[2] = {c, '\0'};
+                            menutext::Append(LevelField(), typed);
                         }
-                        networkJoinCreator[len + 1] = '\0';
                     }
-                    return true;
-                } else if (e->key.key == SDLK_BACKSPACE) {
-                    size_t len = strlen(networkJoinCreator);
-                    if (len > 0) networkJoinCreator[len - 1] = '\0';
-                    return true;
-                }
-            }
-
-            // Handle backspace in level panel
-            if (showingLevelPanel && !runDelay) {
-                if (e->key.key == SDLK_BACKSPACE) {
-                    if (!levelInput.empty()) levelInput.pop_back();
                     return true;
                 }
             }
@@ -395,40 +417,12 @@ bool MainMenu::MenuEditingKey(SDL_Event *e) {
                 }
             }
 
-            // Digit input for level selection panel
-            if (showingLevelPanel && !runDelay) {
-                if (e->key.key >= SDLK_0 && e->key.key <= SDLK_9) {
-                    if (levelInput.size() < 3) {
-                        levelInput += (char)('0' + (e->key.key - SDLK_0));
-                    }
-                    return true;
-                }
-                if (e->key.key >= SDLK_KP_0 && e->key.key <= SDLK_KP_9) {
-                    if (levelInput.size() < 3) {
-                        levelInput += (char)('0' + (e->key.key - SDLK_KP_0));
-                    }
-                    return true;
-                }
-            }
-
             if (showingNetPanel && !networkInLobby && (networkInputMode == 8 || networkInputMode == 9)) {
                 // Manual entry form: host (index 0), port (index 1), connect (index 2)
                 if (networkFieldEditing) {
                     // Keyboard is open — handle field-specific input
-                    if (networkManualFieldIndex == 0) {
-                        // Host field editing (its characters and backspace
-                        // are handled above, as for the other text fields)
-                        connectErrorMsg.clear();
-                    } else if (networkManualFieldIndex == 1) {
-                        // Port field editing
-                        if (e->key.key >= SDLK_0 && e->key.key <= SDLK_9) {
-                            if (networkPort < 6553) networkPort = networkPort * 10 + (e->key.key - SDLK_0);
-                            return true;
-                        } else if (e->key.key == SDLK_BACKSPACE) {
-                            networkPort /= 10;
-                            return true;
-                        }
-                    }
+                    // Host and port typing is handled above, with the other
+                    // text fields.
                 } else {
                     // Not editing: UP/DOWN cycles through host, port, connect
                     if (e->key.key == SDLK_DOWN) {
@@ -2078,6 +2072,7 @@ void MainMenu::MenuReturnKey() {
                                 SDL_Log("Joined game created by %s", networkJoinCreator);
                             }
                             networkInputMode = 0; // Back to lobby
+                            menutext::Close();
                         }
                         return;
                     } else if (showingNetPanel && !networkInLobby && networkInputMode == 11) {
@@ -2130,6 +2125,7 @@ void MainMenu::MenuReturnKey() {
 #endif
                             // ENTER on host/port field → open keyboard
                             networkFieldEditing = true;
+                            snprintf(networkPortText, sizeof(networkPortText), "%d", networkPort);
                             menutext::Open(const_cast<SDL_Renderer*>(renderer), kNetFieldArea);
                             AudioMixer::Instance()->PlaySFX("menu_selected");
                             return;
@@ -2412,6 +2408,7 @@ void MainMenu::MenuEscapeKey() {
                             // Cancel join input
                             networkInputMode = 0;
                             networkJoinCreator[0] = '\0';
+                            menutext::Close();
                             return;
                         } else if (networkInputMode == 0 && networkInLobby) {
                             // In lobby - check if in a game

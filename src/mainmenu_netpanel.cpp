@@ -1720,7 +1720,10 @@ void MainMenu::NetPanelConnectionScreensRender() {
         snprintf(lineBuf, sizeof(lineBuf), hostActive && networkFieldEditing ? "Host: [ %s_ ]" : "Host:   %s  ", networkHost);
         renderMenuRow(0, lineBuf, hostActive ? yellow : white, y);
 
-        snprintf(lineBuf, sizeof(lineBuf), portActive && networkFieldEditing ? "Port: [ %d_ ]" : "Port:   %d  ", networkPort);
+        if (portActive && networkFieldEditing)
+            snprintf(lineBuf, sizeof(lineBuf), "Port: [ %s_ ]", networkPortText);
+        else
+            snprintf(lineBuf, sizeof(lineBuf), "Port:   %d  ", networkPort);
         renderMenuRow(1, lineBuf, portActive ? yellow : white, y);
 
         snprintf(lineBuf, sizeof(lineBuf), connectActive ? "[ Connect ]" : "  Connect  ");
