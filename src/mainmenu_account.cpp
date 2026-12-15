@@ -6,7 +6,6 @@
 #include "platform.h"
 #include "playeraccount.h"
 #include "worldscores.h"
-#include "textinput.h"
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -46,6 +45,15 @@ bool IsTyping(int mode) {
     return mode == kModeEnter || mode == kModeSetPin || mode == kModeLinkName || mode == kModeLinkPin;
 }
 
+// What each typed mode takes: only what the server accepts -- a code (any
+// text, playeraccount::UseCode reads it), is_nick_ok()'s characters for a
+// name, digits for a PIN.
+menutext::Field AccountField(char (&buf)[24], int mode) {
+    if (mode == kModeEnter) return {buf, sizeof(buf), 22, menutext::Chars::Any};
+    if (mode == kModeLinkName) return {buf, sizeof(buf), 10, menutext::Chars::Name};
+    return {buf, sizeof(buf), 8, menutext::Chars::Digits};
+}
+
 int ButtonCount(int mode) {
     switch (mode) {
     case kModeView: return kViewCount;
@@ -76,7 +84,7 @@ void MainMenu::OpenAccountPanel() {
     accountMode = 0;
     accountSelection = kViewCopy;
     accountMessage.clear();
-    SDL_StopTextInput(SDL_GetKeyboardFocus());
+    menutext::Close();
 }
 
 void MainMenu::OpenAccountFromHighscores() {
@@ -248,23 +256,9 @@ void MainMenu::AccountPanelRender() {
 
 bool MainMenu::AccountPanelKey(SDL_Event* e) {
     if (!showingAccount) return false;
-    if (e->type == SDL_EVENT_TEXT_INPUT) {
-        if (accountMode == 1) {
-            AppendUtf8Input(accountCodeInput, e->text.text, 22);
-        } else if (IsTyping(accountMode)) {
-            // Only what the server takes: digits for a PIN, is_nick_ok()'s
-            // characters for a name.
-            const bool pin = accountMode != kModeLinkName;
-            const size_t cap = pin ? 8 : 10;
-            for (const char* c = e->text.text; *c; ++c) {
-                const bool ok = pin ? std::isdigit(static_cast<unsigned char>(*c))
-                                    : std::isalnum(static_cast<unsigned char>(*c)) || *c == '_' || *c == '-';
-                const size_t n = std::strlen(accountCodeInput);
-                if (ok && n < cap) { accountCodeInput[n] = *c; accountCodeInput[n + 1] = '\0'; }
-            }
-        }
+    if (IsTyping(accountMode) && menutext::HandleEdit(AccountField(accountCodeInput, accountMode), e))
         return true;
-    }
+    if (e->type == SDL_EVENT_TEXT_INPUT) return true;
     if (e->type != SDL_EVENT_KEY_DOWN) return false;
     // Waiting on the server: the result decides what the screen says next,
     // so nothing (not even ESC) leaves it half-done.
@@ -278,7 +272,7 @@ bool MainMenu::AccountPanelKey(SDL_Event* e) {
             accountMessageBad = false;
             accountMode = 0;
             accountSelection = kViewBack;
-            SDL_StopTextInput(SDL_GetKeyboardFocus());
+            menutext::Close();
             AudioMixer::Instance()->PlaySFX("menu_selected");
         } else {
             accountMessage = "That isn't a valid code: it needs 16 letters and digits.";
@@ -292,9 +286,7 @@ bool MainMenu::AccountPanelKey(SDL_Event* e) {
         accountCodeInput[0] = '\0';
         accountMode = mode;
         accountSelection = kEnterOk;
-        SDL_StopTextInput(SDL_GetKeyboardFocus());
-        SDL_StartTextInput(SDL_GetKeyboardFocus());
-        SetTextInputAreaLogical(const_cast<SDL_Renderer*>(renderer), area);
+        menutext::Open(const_cast<SDL_Renderer*>(renderer), area);
     };
     auto setPin = [&](const char* pin) {
         if (!worldscores::PinShapeOk(pin)) {
@@ -303,7 +295,7 @@ bool MainMenu::AccountPanelKey(SDL_Event* e) {
             AudioMixer::Instance()->PlaySFX("cancel");
             return;
         }
-        SDL_StopTextInput(SDL_GetKeyboardFocus());
+        menutext::Close();
         accountMessage.clear();
         accountMode = kModePinWorking;
         worldscores::RequestSetPin(pin);
@@ -327,17 +319,13 @@ bool MainMenu::AccountPanelKey(SDL_Event* e) {
             AudioMixer::Instance()->PlaySFX("cancel");
             return;
         }
-        SDL_StopTextInput(SDL_GetKeyboardFocus());
+        menutext::Close();
         accountMessage.clear();
         accountMode = kModePinWorking;
         worldscores::RequestLinkPin(accountLinkName, pin);
         AudioMixer::Instance()->PlaySFX("menu_selected");
     };
 
-    if (IsTyping(accountMode) && (key == SDLK_BACKSPACE || key == SDLK_DELETE)) {
-        BackspaceUtf8(accountCodeInput);
-        return true;
-    }
     if (key == SDLK_ESCAPE || key == SDLK_AC_BACK) {
         AudioMixer::Instance()->PlaySFX("cancel");
         if (accountMode == 0) {
@@ -345,7 +333,7 @@ bool MainMenu::AccountPanelKey(SDL_Event* e) {
         } else {
             accountMode = 0;
             accountSelection = kViewBack;
-            SDL_StopTextInput(SDL_GetKeyboardFocus());
+            menutext::Close();
         }
         return true;
     }
@@ -376,7 +364,7 @@ bool MainMenu::AccountPanelKey(SDL_Event* e) {
             accountMode = kModeView;
             accountSelection = back;
             accountCodeInput[0] = '\0';
-            SDL_StopTextInput(SDL_GetKeyboardFocus());
+            menutext::Close();
             AudioMixer::Instance()->PlaySFX("cancel");
         } else if (accountMode == kModeSetPin) {
             setPin(accountCodeInput);
@@ -396,7 +384,7 @@ bool MainMenu::AccountPanelKey(SDL_Event* e) {
         if (accountSelection == kEnterCancel) {
             accountMode = 0;
             accountSelection = kViewUseCode;
-            SDL_StopTextInput(SDL_GetKeyboardFocus());
+            menutext::Close();
             AudioMixer::Instance()->PlaySFX("cancel");
         } else {
             useTyped(accountCodeInput);
@@ -467,16 +455,14 @@ bool MainMenu::AccountPanelKey(SDL_Event* e) {
         break;
     case kViewUseCode:
         accountMessage.clear();
-#ifdef __WASM_PORT__
-        if (WasmHasTouch()) {
-            // Native prompt on touch devices (no soft keyboard in SDL3
-            // Emscripten), same as the nickname fields.
-            char typed[64];
-            if (WasmPromptText("Account code from your other device:", "", typed, sizeof(typed)))
-                useTyped(typed);
+        if (menutext::UsesBrowserPrompt()) {
+            accountCodeInput[0] = '\0';
+            if (menutext::Prompt(AccountField(accountCodeInput, kModeEnter),
+                                 "Account code from your other device:", ""))
+                useTyped(accountCodeInput);
+            accountCodeInput[0] = '\0';
             break;
         }
-#endif
         startTyping(kModeEnter, {160, 180, 320, 24});
         break;
     case kViewSetPin:
@@ -487,27 +473,28 @@ bool MainMenu::AccountPanelKey(SDL_Event* e) {
             accountMessageBad = true;
             break;
         }
-#ifdef __WASM_PORT__
-        if (WasmHasTouch()) {
-            char typed[16];
-            if (WasmPromptText("New PIN (4 to 8 digits):", "", typed, sizeof(typed)))
-                setPin(typed);
+        if (menutext::UsesBrowserPrompt()) {
+            accountCodeInput[0] = '\0';
+            if (menutext::Prompt(AccountField(accountCodeInput, kModeSetPin),
+                                 "New PIN (4 to 8 digits):", ""))
+                setPin(accountCodeInput);
+            accountCodeInput[0] = '\0';
             break;
         }
-#endif
         startTyping(kModeSetPin, {240, 180, 160, 24});
         break;
     case kViewLinkPin:
         accountMessage.clear();
-#ifdef __WASM_PORT__
-        if (WasmHasTouch()) {
-            char typed[16];
-            if (WasmPromptText("Name the PIN was set under:", "", typed, sizeof(typed)) && linkName(typed)
-                && WasmPromptText("PIN:", "", typed, sizeof(typed)))
-                linkPin(typed);
+        if (menutext::UsesBrowserPrompt()) {
+            accountCodeInput[0] = '\0';
+            if (menutext::Prompt(AccountField(accountCodeInput, kModeLinkName),
+                                 "Name the PIN was set under:", "") &&
+                linkName(accountCodeInput) &&
+                menutext::Prompt(AccountField(accountCodeInput, kModeLinkPin), "PIN:", ""))
+                linkPin(accountCodeInput);
+            accountCodeInput[0] = '\0';
             break;
         }
-#endif
         startTyping(kModeLinkName, {200, 180, 240, 24});
         break;
     case kViewNew:
