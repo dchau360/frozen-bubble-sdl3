@@ -34,6 +34,8 @@
 #include "geoip.h"
 #include "log.h"
 
+#include <signal.h>
+
 static void cleanup_atexit(void)
 {
         stats_cleanup();
@@ -42,6 +44,9 @@ static void cleanup_atexit(void)
 
 static void setup_signal_handlers(void)
 {
+#ifndef _WIN32
+        signal(SIGPIPE, SIG_IGN);
+#endif
         atexit(cleanup_atexit);
 }
 

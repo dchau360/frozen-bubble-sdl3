@@ -112,10 +112,13 @@ struct SingleBubble {
     bool IsCollision(Bubble *bubble) {
         if (bubble->bubbleId == -1) return false;
         if (pos.y < topLimit) return true; // end if out of bounds ontop
-        double distanceCollision = pow(bubbleSize * 0.82, 2);
-        double xs = pow(bubble->pos.x - pos.x, 2);
+        const double threshold = bubbleSize * 0.82;
+        const double distanceCollision = threshold * threshold;
+        const double dx = bubble->pos.x - pos.x;
+        const double xs = dx * dx;
         if (xs > distanceCollision) return false;
-        return (xs + pow(bubble->pos.y - pos.y, 2)) < distanceCollision; 
+        const double dy = bubble->pos.y - pos.y;
+        return (xs + dy * dy) < distanceCollision; 
     }
 
     void UpdatePosition(float deltaScale) {

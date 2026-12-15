@@ -31,7 +31,8 @@
   });
 })(typeof globalThis !== 'undefined' ? globalThis : this,
 function createFrozenBubblePersistence(Module, FS, IDBFS, runtime) {
-  const mountPath = '/libsdl/frozen-bubble';
+  const prefDir = (Module && Module.fbBrandPrefDir) ? Module.fbBrandPrefDir : 'frozen-bubble';
+  const mountPath = '/libsdl/' + prefDir;
   const dependency = 'frozen-bubble-idbfs';
   let hydrated = false;
   let inFlight = false;

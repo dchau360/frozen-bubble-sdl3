@@ -36,6 +36,7 @@ void MainMenu::BeginSoloStart(int mode) {
 void MainMenu::ContinueSoloStart(int mode) {
     switch (mode) {
         case 5:  // Pick start level: open number input panel
+            showingSPPanel = false;
             showingLevelPanel = true;
             levelInput.clear();
             runDelay = false;

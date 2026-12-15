@@ -547,25 +547,54 @@ void BubbleGame::HandleInput(SDL_Event *e) {
                 case SDLK_C: // toggle colorblind mode
                     {
                         GameSettings *settings = GameSettings::Instance();
-                        bool currentMode = settings->colorBlind();
+                        const SDL_Scancode sc = e->key.scancode;
+                        const PlayerKeys* allKeys[5] = {
+                            &settings->player1Keys, &settings->player2Keys, &settings->player3Keys,
+                            &settings->player4Keys, &settings->player5Keys
+                        };
+                        const int activePlayers = currentSettings.networkGame ? 1 : currentSettings.playerCount;
+                        bool bound = false;
+                        if (sc != SDL_SCANCODE_UNKNOWN) {
+                            for (int pi = 0; pi < activePlayers && pi < 5; ++pi) {
+                                const PlayerKeys& k = *allKeys[pi];
+                                if (sc == k.left || sc == k.right || sc == k.fire || sc == k.center || sc == k.fireNext) {
+                                    bound = true;
+                                    break;
+                                }
+                            }
+                        }
                         // Playback must not write settings.ini mid-round (the
                         // SessionMode boundary); the toggle simply does nothing
                         // there rather than persisting a presentation choice.
-                        if (EffectsEnabled()) {
+                        if (!bound && EffectsEnabled()) {
+                            bool currentMode = settings->colorBlind();
                             settings->SetValue("GFX:ColorblindBubbles", currentMode ? "false" : "true");
+                            SDL_Log("Colorblind mode: %s", currentMode ? "OFF" : "ON");
                         }
-                        SDL_Log("Colorblind mode: %s", currentMode ? "OFF" : "ON");
                     }
                     break;
                 case SDLK_T:
                     if (currentSettings.networkGame) StartInGameChat();
                     break;
                 case SDLK_D: {
-                    // Not when D is one of the player's own game keys.
-                    const PlayerKeys& k = GameSettings::Instance()->player1Keys;
+                    // Not when D is one of the players' own game keys.
+                    GameSettings *settings = GameSettings::Instance();
                     const SDL_Scancode sc = e->key.scancode;
-                    const bool bound = sc != SDL_SCANCODE_UNKNOWN &&
-                        (sc == k.left || sc == k.right || sc == k.fire || sc == k.center || sc == k.fireNext);
+                    const PlayerKeys* allKeys[5] = {
+                        &settings->player1Keys, &settings->player2Keys, &settings->player3Keys,
+                        &settings->player4Keys, &settings->player5Keys
+                    };
+                    const int activePlayers = currentSettings.networkGame ? 1 : currentSettings.playerCount;
+                    bool bound = false;
+                    if (sc != SDL_SCANCODE_UNKNOWN) {
+                        for (int pi = 0; pi < activePlayers && pi < 5; ++pi) {
+                            const PlayerKeys& k = *allKeys[pi];
+                            if (sc == k.left || sc == k.right || sc == k.fire || sc == k.center || sc == k.fireNext) {
+                                bound = true;
+                                break;
+                            }
+                        }
+                    }
                     if (!bound && ShowsMatchOverButtons() && HasDiscordInvite()) {
                         PlaySFX("menu_selected");
                         openDiscord();
@@ -751,7 +780,7 @@ void BubbleGame::HandleInput(SDL_Event *e) {
                             if (LevelBreakAdApplies(curLevel)) continueAd();
                             ++curLevel;
                             // If a highscore was earned and this would end the game, show score screen first
-                            bool willEnd = (curLevel >= (int)loadedLevels.size() && !currentSettings.randomLevels);
+                            bool willEnd = (curLevel > (int)loadedLevels.size() && !currentSettings.randomLevels);
                             if (willEnd && pendingHighscore) {
                                 pendingHighscore = false;
                                 HighscoreManager::Instance()->ShowNewScorePanel(0);

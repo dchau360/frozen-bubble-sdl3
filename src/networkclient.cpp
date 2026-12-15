@@ -644,8 +644,18 @@ bool NetworkClient::SendTalk(const char* message) {
 #ifdef FROZEN_BUBBLE_TEST_ACCESS
     ++testTalkSendCount;
 #endif
+    if (!message) return false;
+    char sanitized[240];
+    size_t j = 0;
+    for (size_t i = 0; message[i] != '\0' && j + 1 < sizeof(sanitized); ++i) {
+        const unsigned char c = static_cast<unsigned char>(message[i]);
+        if (c == '\r' || c == '\n' || c < 0x20) continue;
+        sanitized[j++] = static_cast<char>(c);
+    }
+    sanitized[j] = '\0';
+    if (j == 0) return false;
     char cmd[256];
-    snprintf(cmd, sizeof(cmd), "TALK %s", message);
+    snprintf(cmd, sizeof(cmd), "TALK %s", sanitized);
     return SendCommand(cmd);
 }
 
@@ -888,6 +898,11 @@ bool NetworkClient::WaitForBubble(int& cx, int& cy, int& bubbleId) {
     };
 
     while (SDL_GetTicks() - startTime < timeout) {
+        if (!IsConnected()) {
+            for (auto it = deferredMessages.rbegin(); it != deferredMessages.rend(); ++it)
+                PutBackMessage(*it);
+            return false;
+        }
         Update();  // Process incoming data
 
         // Drain syncQueue first (messages pre-buffered by ProcessNetworkMessages)
@@ -942,6 +957,11 @@ bool NetworkClient::WaitForNextBubble(int& bubbleId) {
     };
 
     while (SDL_GetTicks() - startTime < timeout) {
+        if (!IsConnected()) {
+            for (auto it = deferredMessages.rbegin(); it != deferredMessages.rend(); ++it)
+                PutBackMessage(*it);
+            return false;
+        }
         Update();
 
         while (HasSyncMessage()) {
@@ -988,6 +1008,11 @@ bool NetworkClient::WaitForTobeBubble(int& bubbleId) {
     };
 
     while (SDL_GetTicks() - startTime < timeout) {
+        if (!IsConnected()) {
+            for (auto it = deferredMessages.rbegin(); it != deferredMessages.rend(); ++it)
+                PutBackMessage(*it);
+            return false;
+        }
         Update();
 
         while (HasSyncMessage()) {

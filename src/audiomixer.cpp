@@ -135,14 +135,7 @@ void AudioMixer::PlayMusic(const char *track)
 
     // Stop current music
     if (musicTrack) {
-#ifdef __WASM_PORT__
         MIX_StopTrack(musicTrack, 0);
-#else
-        if (MIX_TrackPlaying(musicTrack)) {
-            MIX_StopTrack(musicTrack, 500);
-            SDL_Delay(600);
-        }
-#endif
     }
 
     // Free previous music audio
@@ -150,6 +143,8 @@ void AudioMixer::PlayMusic(const char *track)
         MIX_DestroyAudio(curMusicAudio);
         curMusicAudio = nullptr;
     }
+
+    if (!track) return;
 
     std::string path;
     for (const MusicFile &musFile: musicFiles)
@@ -183,7 +178,7 @@ void AudioMixer::PlayMusic(const char *track)
     }
 }
 
-void AudioMixer::PlaySFX(const char *sfx)
+void AudioMixer::PlaySFX(const char *sfx, float pitchRatio, float pan)
 {
     if(mixerEnabled == false || gameSettings->canPlaySFX() == false || haltedMixer == true) return;
 
@@ -210,8 +205,22 @@ void AudioMixer::PlaySFX(const char *sfx)
         sfxTracks.push_back(track);
     }
 
+    if (pitchRatio < 0.5f) pitchRatio = 0.5f;
+    if (pitchRatio > 2.0f) pitchRatio = 2.0f;
+    if (pan < -1.0f) pan = -1.0f;
+    if (pan > 1.0f) pan = 1.0f;
+
     MIX_SetTrackAudio(track, audio);
     MIX_SetTrackLoops(track, 0);
+    MIX_SetTrackFrequencyRatio(track, pitchRatio);
+    if (pan == 0.0f) {
+        MIX_SetTrackStereo(track, nullptr);
+    } else {
+        MIX_StereoGains gains;
+        gains.left = pan > 0.0f ? (1.0f - pan) : 1.0f;
+        gains.right = pan < 0.0f ? (1.0f + pan) : 1.0f;
+        MIX_SetTrackStereo(track, &gains);
+    }
 #ifdef FROZEN_BUBBLE_TEST_ACCESS
     // Past every early-return guard: this sound would actually be audible.
     ++testSfxPlayCount;

@@ -146,7 +146,7 @@ static void save(void)
         g_hash_table_iter_init(&it, links);
         while (g_hash_table_iter_next(&it, &k, &v))
                 fprintf(f, "link %s %s\n", (char*)k, (char*)v);
-        if (fclose(f) != 0 || rename(tmp, file_path) != 0)
+        if (ferror(f) != 0 || fclose(f) != 0 || rename(tmp, file_path) != 0)
                 l2(OUTPUT_TYPE_ERROR, "Failed to save links to %s: %s", file_path, strerror(errno));
         g_free(tmp);
 }

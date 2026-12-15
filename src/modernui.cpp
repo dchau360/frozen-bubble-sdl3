@@ -20,6 +20,7 @@
 #include "modernui.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -31,26 +32,25 @@ namespace modernui {
 namespace {
 
 constexpr int kCornerSteps = 8;
+constexpr int kOutlinePts = 4 * (kCornerSteps + 1);
 constexpr float kPi = 3.14159265f;  // M_PI is not in MSVC's <cmath> by default
 constexpr SDL_Color kTextShadow = {0, 0, 0, 110};
 
 SDL_FColor ToF(SDL_Color c) { return {c.r / 255.f, c.g / 255.f, c.b / 255.f, c.a / 255.f}; }
 
 // The outline of a rounded rect, clockwise from the top-left corner's start.
-std::vector<SDL_FPoint> Outline(SDL_FRect r, float radius) {
+void BuildOutline(SDL_FRect r, float radius, std::array<SDL_FPoint, kOutlinePts>& pts) {
     radius = std::max(0.f, std::min(radius, std::min(r.w, r.h) / 2));
     const float cx[4] = {r.x + radius, r.x + r.w - radius, r.x + r.w - radius, r.x + radius};
     const float cy[4] = {r.y + radius, r.y + radius, r.y + r.h - radius, r.y + r.h - radius};
-    std::vector<SDL_FPoint> pts;
-    pts.reserve(4 * (kCornerSteps + 1));
+    int k = 0;
     for (int corner = 0; corner < 4; ++corner) {
         const float a0 = kPi + corner * kPi / 2;
         for (int s = 0; s <= kCornerSteps; ++s) {
             const float a = a0 + kPi / 2 * s / kCornerSteps;
-            pts.push_back({cx[corner] + std::cos(a) * radius, cy[corner] + std::sin(a) * radius});
+            pts[k++] = {cx[corner] + std::cos(a) * radius, cy[corner] + std::sin(a) * radius};
         }
     }
-    return pts;
 }
 
 void Blit(SDL_Renderer* rend, TTFText& t, int x, int y, Uint8 alpha) {
@@ -76,39 +76,42 @@ SDL_Color WithAlpha(SDL_Color c, float k) {
 }  // namespace
 
 void FillRoundRect(SDL_Renderer* rend, SDL_FRect r, float radius, SDL_Color c) {
-    const std::vector<SDL_FPoint> pts = Outline(r, radius);
+    std::array<SDL_FPoint, kOutlinePts> pts;
+    BuildOutline(r, radius, pts);
     const SDL_FColor fc = ToF(c);
-    std::vector<SDL_Vertex> v;
-    v.reserve(pts.size() + 1);
-    v.push_back({{r.x + r.w / 2, r.y + r.h / 2}, fc, {0, 0}});
-    for (const SDL_FPoint& p : pts) v.push_back({p, fc, {0, 0}});
-    std::vector<int> idx;
-    const int n = (int)pts.size();
-    for (int i = 0; i < n; ++i) {
-        idx.push_back(0);
-        idx.push_back(1 + i);
-        idx.push_back(1 + (i + 1) % n);
+    std::array<SDL_Vertex, kOutlinePts + 1> v;
+    v[0] = {{r.x + r.w / 2, r.y + r.h / 2}, fc, {0, 0}};
+    for (int i = 0; i < kOutlinePts; ++i) v[i + 1] = {pts[i], fc, {0, 0}};
+    std::array<int, kOutlinePts * 3> idx;
+    for (int i = 0; i < kOutlinePts; ++i) {
+        idx[i * 3 + 0] = 0;
+        idx[i * 3 + 1] = 1 + i;
+        idx[i * 3 + 2] = 1 + (i + 1) % kOutlinePts;
     }
     SDL_SetRenderDrawBlendMode(rend, SDL_BLENDMODE_BLEND);
     SDL_RenderGeometry(rend, nullptr, v.data(), (int)v.size(), idx.data(), (int)idx.size());
 }
 
 void StrokeRoundRect(SDL_Renderer* rend, SDL_FRect r, float radius, float width, SDL_Color c) {
-    const std::vector<SDL_FPoint> outer = Outline(r, radius);
-    const std::vector<SDL_FPoint> inner =
-        Outline({r.x + width, r.y + width, r.w - 2 * width, r.h - 2 * width}, std::max(0.f, radius - width));
+    std::array<SDL_FPoint, kOutlinePts> outer;
+    std::array<SDL_FPoint, kOutlinePts> inner;
+    BuildOutline(r, radius, outer);
+    BuildOutline({r.x + width, r.y + width, r.w - 2 * width, r.h - 2 * width}, std::max(0.f, radius - width), inner);
     const SDL_FColor fc = ToF(c);
-    std::vector<SDL_Vertex> v;
-    const int n = (int)outer.size();
-    v.reserve(2 * n);
-    for (int i = 0; i < n; ++i) {
-        v.push_back({outer[i], fc, {0, 0}});
-        v.push_back({inner[i], fc, {0, 0}});
+    std::array<SDL_Vertex, kOutlinePts * 2> v;
+    for (int i = 0; i < kOutlinePts; ++i) {
+        v[2 * i + 0] = {outer[i], fc, {0, 0}};
+        v[2 * i + 1] = {inner[i], fc, {0, 0}};
     }
-    std::vector<int> idx;
-    for (int i = 0; i < n; ++i) {
-        const int a = 2 * i, b = 2 * i + 1, c2 = 2 * ((i + 1) % n), d = c2 + 1;
-        idx.insert(idx.end(), {a, b, c2, b, d, c2});
+    std::array<int, kOutlinePts * 6> idx;
+    for (int i = 0; i < kOutlinePts; ++i) {
+        const int a = 2 * i, b = 2 * i + 1, c2 = 2 * ((i + 1) % kOutlinePts), d = c2 + 1;
+        idx[i * 6 + 0] = a;
+        idx[i * 6 + 1] = b;
+        idx[i * 6 + 2] = c2;
+        idx[i * 6 + 3] = b;
+        idx[i * 6 + 4] = d;
+        idx[i * 6 + 5] = c2;
     }
     SDL_SetRenderDrawBlendMode(rend, SDL_BLENDMODE_BLEND);
     SDL_RenderGeometry(rend, nullptr, v.data(), (int)v.size(), idx.data(), (int)idx.size());

@@ -812,10 +812,12 @@ static void download_blacklisted_IPs(void)
         }
 }
 
+static volatile sig_atomic_t shutdown_requested = 0;
+
 void connections_manager(void)
 {
         struct sockaddr_in client_addr;
-        ssize_t len = sizeof(client_addr);
+        socklen_t len = sizeof(client_addr);
         struct timeval tv;
         double now, delta, rate;
 
@@ -824,6 +826,12 @@ void connections_manager(void)
         date_amount_transmitted_reset = get_current_time_exact();
 
         while (1) {
+                if (shutdown_requested) {
+                        l0(OUTPUT_TYPE_INFO, "Received SIGTERM, terminating.");
+                        close_server();
+                        unregister_server();
+                        exit(EXIT_SUCCESS);
+                }
                 int fd;
                 int retval;
                 fd_set conns_set;
@@ -885,6 +893,8 @@ void connections_manager(void)
                         }
 
                         if ((retval = select(FD_SETSIZE, &conns_set, &write_set, NULL, &tv)) == -1) {
+                                if (errno == EINTR)
+                                        continue;
                                 l1(OUTPUT_TYPE_ERROR, "select: %s", strerror(errno));
                                 exit(EXIT_FAILURE);
                         }
@@ -934,7 +944,8 @@ void connections_manager(void)
                 iterating_connections = 0;
 
                 if (did_select && tcp_server_socket != -1 && FD_ISSET(tcp_server_socket, &conns_set)) {
-                        if ((fd = accept(tcp_server_socket, (struct sockaddr *) &client_addr, (socklen_t *) &len)) == -1) {
+                        len = sizeof(client_addr);
+                        if ((fd = accept(tcp_server_socket, (struct sockaddr *) &client_addr, &len)) == -1) {
                                 l1(OUTPUT_TYPE_ERROR, "accept: %s", strerror(errno));
                                 continue;
                         }
@@ -1436,10 +1447,7 @@ static void handle_parameter(char command, char * param) {
 
 void sigterm_catcher(int signum) {
         (void)signum;
-        l0(OUTPUT_TYPE_INFO, "Received SIGTERM, terminating.");
-        close_server();
-        unregister_server();
-        exit(EXIT_SUCCESS);
+        shutdown_requested = 1;
 }
 
 void create_server(int argc, char **argv)

@@ -1158,6 +1158,7 @@ void HighscoreManager::RenderPanel() {
                 nameInput.UpdateText(rend, nam.c_str(), 0);
                 showTick = true;
             }
+            textTickWait = TEXTANIM_TICKSPEED;
         }
     }
     else textTickWait--;
@@ -1192,6 +1193,15 @@ void HighscoreManager::RenderPanel() {
 void HighscoreManager::HandleInput(SDL_Event *e){
     switch(e->type) {
         case SDL_EVENT_KEY_DOWN:
+            // Android's IME may deliver single-press backspace with repeat=1.
+            if (awaitKeyType && e->key.key == SDLK_BACKSPACE) {
+                if (newName.size() == 0) AudioMixer::Instance()->PlaySFX("stick");
+                else {
+                    BackspaceUtf8(newName);
+                    AudioMixer::Instance()->PlaySFX("typewriter");
+                }
+                break;
+            }
             if(e->key.repeat) break;
             if (!awaitKeyType && curMode == 0) {
                 const SDL_Keycode k = e->key.key;
@@ -1217,6 +1227,7 @@ void HighscoreManager::HandleInput(SDL_Event *e){
             }
             switch(e->key.key) {
                 case SDLK_ESCAPE:
+                case SDLK_AC_BACK:
                     if (awaitKeyType) {
                         // Cancel name entry - keep any previously entered name
                         awaitKeyType = false;
@@ -1312,13 +1323,22 @@ void HighscoreManager::HandleInput(SDL_Event *e){
             }
             break;
         case SDL_EVENT_TEXT_INPUT:
+            if (!awaitKeyType) break;
             if (newName.size() < 11){
-                newName += e->text.text;
-                std::string nam = newName + "|";
-                nameInput.UpdateText(rend, nam.c_str(), 0);
-                showTick = true;
-                textTickWait = TEXTANIM_TICKSPEED + 10;
-                AudioMixer::Instance()->PlaySFX("typewriter");
+                bool added = false;
+                for (const char* p = e->text.text; p && *p; ++p) {
+                    if (*p == ',' || *p == '\r' || *p == '\n') continue;
+                    if (newName.size() >= 11) break;
+                    newName += *p;
+                    added = true;
+                }
+                if (added) {
+                    std::string nam = newName + "|";
+                    nameInput.UpdateText(rend, nam.c_str(), 0);
+                    showTick = true;
+                    textTickWait = TEXTANIM_TICKSPEED + 10;
+                    AudioMixer::Instance()->PlaySFX("typewriter");
+                }
             }
             else {
                 AudioMixer::Instance()->PlaySFX("stick");

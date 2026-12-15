@@ -516,7 +516,12 @@ void BubbleGame::ApplyPlayerControls(BubbleArray &bArray, const PlayerControls &
     }
     else if(!bArray.shooterLeft && !bArray.shooterRight && !bArray.shooterCenter) {
         penguin.sleeping++;
-        if (penguin.sleeping > TIMEOUT_PENGUIN_SLEEP && (penguin.curAnimation > 9 || penguin.curAnimation < 8)) penguin.PlayAnimation(8);
+        if (penguin.sleeping > TIMEOUT_PENGUIN_SLEEP && (penguin.curAnimation > 9 || penguin.curAnimation < 8)) {
+            penguin.PlayAnimation(8);
+            if (bArray.playerAssigned == 0 && !currentSettings.networkGame) {
+                PlaySFX("snore");
+            }
+        }
     }
 
     if (!bArray.shooterLeft && penguin.curAnimation == 3) penguin.PlayAnimation(4);
@@ -956,7 +961,10 @@ void BubbleGame::UpdateSingleBubblesAtScale(float deltaScale) {
             // Reset playerBubble so CheckPossibleDestroy below doesn't treat it as an
             // activator — otherwise malus landing next to same-colored bubbles would
             // generate and send malus back to opponents.
-            malusArray->bubbleMap[malus.stickY][malus.cx].playerBubble = false;
+            if (malus.stickY >= 0 && malus.stickY < static_cast<int>(malusArray->bubbleMap.size()) &&
+                malus.cx >= 0 && malus.cx < static_cast<int>(malusArray->bubbleMap[malus.stickY].size())) {
+                malusArray->bubbleMap[malus.stickY][malus.cx].playerBubble = false;
+            }
             malusArray->newShoot = true;
 
             // Send 'M' message to sync sticking (original line 1456-1466)

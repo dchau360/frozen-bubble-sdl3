@@ -32,7 +32,7 @@ class AudioMixer final
 {
 public:
     void PlayMusic(const char *track);
-    void PlaySFX(const char *sfx);
+    void PlaySFX(const char *sfx, float pitchRatio = 1.0f, float pan = 0.0f);
     // Split from the old PauseMusic(bool), where passing true *resumed* — the
     // one thing the name promised it would not do.
     void PauseMusic();

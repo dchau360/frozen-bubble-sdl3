@@ -416,7 +416,11 @@ void BubbleGame::CheckPossibleDestroy(BubbleArray &bArray){
                 if (groupedCount >= 2) {
                     SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
                                  "Match found: %d bubbles (chainReaction=%d)", groupedCount + 1, currentSettings.chainReaction);
-                    PlaySFX("destroy_group");
+                    const float pitch = std::min(1.6f, 1.0f + 0.08f * bArray.chainLevel);
+                    const float pan = (currentSettings.playerCount >= 2)
+                        ? (((bArray.leftLimit + bArray.rightLimit) * 0.5f - 320.0f) / 320.0f) * 0.65f
+                        : 0.0f;
+                    PlaySFX("destroy_group", pitch, pan);
                     if (popAt.x < 0) popAt = bArray.bubbleMap[i][j].pos;
 
                     // Calculate score: 10 points per bubble (groupedCount+1 = total including activator), with chain multiplier

@@ -54,8 +54,8 @@
 std::string ControllerScancodeName(SDL_Scancode sc) {
     if (!IsVirtualScancode(sc)) return SDL_GetScancodeName(sc);
     int rel = sc - CTRL_SC_BASE;
-    int slot = rel / 20;
-    int btn  = rel % 20;
+    int slot = rel / CTRL_SC_PER_PLAYER;
+    int btn  = rel % CTRL_SC_PER_PLAYER;
     const char* btnNames[] = {"A","B","X","Y","Back","Guide","Start",
                                "LS","RS","LB","RB","DUp","DDown","DLeft","DRight"};
     char buf[32];
@@ -706,6 +706,10 @@ void MainMenu::OptPanelRender() {
 void MainMenu::LevelPanelRender() {
     if (!showingLevelPanel) return;
 
+    panelTapRows.clear();
+    panelTapSelection = nullptr;
+    panelTapSubSelection = nullptr;
+
     char txt[256];
     int maxLevel = 100;
     snprintf(txt, sizeof(txt),
@@ -861,7 +865,7 @@ void MainMenu::KeysPanelRender() {
     int sy = menulist::DrawSidebarHeader(rend, panelText, menulist::kSidebarFull, "Editing",
                                           menulist::kMapFillAlpha);
     const SDL_Rect& sb = menulist::kSidebarFull;
-    for (int p = 1; p <= 4; p++) {
+    for (int p = 1; p <= 5; p++) {
         bool isCurrent = (p == keyConfigPlayer);
         bool tapPending = (keyConfigIndex == kKeyPlayerTapBase + p);
         SDL_Rect rowRect = {sb.x + 10, sy, sb.w - 20, 26};
@@ -887,7 +891,7 @@ void MainMenu::KeysPanelRender() {
         { SDL_FRect fr = ToFRect(*panelText.Coords()); SDL_RenderTexture(rend, panelText.Texture(), nullptr, &fr); }
 
         AddPanelTapRow(kKeyPlayerTapBase + p, rowRect, -1, false,
-                       p == 1 ? SDLK_1 : p == 2 ? SDLK_2 : p == 3 ? SDLK_3 : SDLK_4);
+                       p == 1 ? SDLK_1 : p == 2 ? SDLK_2 : p == 3 ? SDLK_3 : p == 4 ? SDLK_4 : SDLK_5);
         sy += 30;
     }
 
@@ -903,7 +907,7 @@ void MainMenu::KeysPanelRender() {
 
     menulist::DrawFooterHint(rend, panelText,
         awaitKp ? "Press a button or key..."
-                : "UP/DOWN select    ENTER change    1-4 switch player    ESC done");
+                : "UP/DOWN select    ENTER change    1-5 switch player    ESC done");
 }
 
 

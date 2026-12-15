@@ -497,6 +497,12 @@ void BubbleGame::ApplyInboundGameMessage(int senderId, const std::string &gameDa
             char destNick[64];
             int malusCount;
             if (sscanf(gameData.c_str() + 1, "%63[^:]:%d", destNick, &malusCount) == 2) {
+                if (malusCount <= 0 || malusCount > 200) {
+                    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                                "Ignoring 'g' message with out-of-range count %d from senderId %d",
+                                malusCount, senderId);
+                    break;
+                }
                 NetworkClient* netClient = NetworkClient::Instance();
                 SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
                         "'g' message: dest='%s' count=%d senderId=%d myId=%d",
@@ -567,6 +573,12 @@ void BubbleGame::ApplyInboundGameMessage(int senderId, const std::string &gameDa
                     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                                 "Ignoring malus with out-of-range colour %d from senderId %d",
                                 bubbleId, senderId);
+                    break;
+                }
+                if (cx < 0 || cx >= 8 || cy < 0 || cy >= 13 || stickY < 0 || stickY >= 13) {
+                    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                                "Ignoring malus with out-of-range coords cx=%d cy=%d stickY=%d from senderId %d",
+                                cx, cy, stickY, senderId);
                     break;
                 }
                 SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
@@ -655,6 +667,10 @@ void BubbleGame::ApplyInboundGameMessage(int senderId, const std::string &gameDa
                                      "Sticking opponent malus on array %d", opponentIdx);
                         BubbleArray &opponentArray = bubbleArrays[opponentIdx];
                         opponentArray.PlacePlayerBubble(malus.bubbleId, stickY, cx);
+                        if (stickY >= 0 && stickY < static_cast<int>(opponentArray.bubbleMap.size()) &&
+                            cx >= 0 && cx < static_cast<int>(opponentArray.bubbleMap[stickY].size())) {
+                            opponentArray.bubbleMap[stickY][cx].playerBubble = false;
+                        }
                         opponentArray.newShoot = true;
                         malus.shouldClear = true;
                         CheckPossibleDestroy(opponentArray);

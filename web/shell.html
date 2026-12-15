@@ -160,10 +160,10 @@
     // Use capture phase (true) on both window and document to intercept
     // before any other handler — including the browser's back-navigation handler.
     function preventNavKeys(e) {
-      var nav = ['Backspace','Delete','ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' '];
-      // e.key check (modern) + keyCode fallback (Backspace=8, Delete=46, arrows=37-40, space=32)
+      var nav = ['Backspace','Delete','Tab','ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' '];
+      // e.key check (modern) + keyCode fallback (Backspace=8, Tab=9, Delete=46, arrows=37-40, space=32)
       var code = e.keyCode || e.which;
-      if (nav.indexOf(e.key) !== -1 || (code >= 32 && code <= 40) || code === 8 || code === 46) {
+      if (nav.indexOf(e.key) !== -1 || (code >= 32 && code <= 40) || code === 8 || code === 9 || code === 46) {
         e.preventDefault();
       }
     }

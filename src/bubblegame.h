@@ -115,39 +115,77 @@ struct Penguin {
     SDL_Renderer *rend = nullptr;
     SDL_Rect rect = {};
 
+    bool ownsTextures = true;
+    std::string loadedWhich;
+    SDL_Renderer *loadedRend = nullptr;
+
     Penguin() = default;
     Penguin(const Penguin&) = delete;
     Penguin& operator=(const Penguin&) = delete;
+    void ClearTextures() {
+        if (ownsTextures) {
+            for (int i = 0; i < PENGUIN_HANDLEFC; i++) if (handle[i]) SDL_DestroyTexture(handle[i]);
+            for (int i = 0; i < PENGUIN_WAITFC; i++) if (wait[i]) SDL_DestroyTexture(wait[i]);
+            for (int i = 0; i < PENGUIN_WINFC; i++) if (win[i]) SDL_DestroyTexture(win[i]);
+            for (int i = 0; i < PENGUIN_LOSEFC; i++) if (lose[i]) SDL_DestroyTexture(lose[i]);
+        }
+        for (int i = 0; i < PENGUIN_HANDLEFC; i++) handle[i] = nullptr;
+        for (int i = 0; i < PENGUIN_WAITFC; i++) wait[i] = nullptr;
+        for (int i = 0; i < PENGUIN_WINFC; i++) win[i] = nullptr;
+        for (int i = 0; i < PENGUIN_LOSEFC; i++) lose[i] = nullptr;
+        ownsTextures = true;
+        loadedWhich.clear();
+        loadedRend = nullptr;
+    }
     ~Penguin() {
-        for (int i = 0; i < PENGUIN_HANDLEFC; i++) if (handle[i]) SDL_DestroyTexture(handle[i]);
-        for (int i = 0; i < PENGUIN_WAITFC; i++) if (wait[i]) SDL_DestroyTexture(wait[i]);
-        for (int i = 0; i < PENGUIN_WINFC; i++) if (win[i]) SDL_DestroyTexture(win[i]);
-        for (int i = 0; i < PENGUIN_LOSEFC; i++) if (lose[i]) SDL_DestroyTexture(lose[i]);
+        ClearTextures();
+    }
+
+    void BorrowFrom(const Penguin& owner, SDL_Rect rct) {
+        if (&owner == this) {
+            rect = rct;
+            return;
+        }
+        ClearTextures();
+        rend = owner.rend;
+        rect = rct;
+        ownsTextures = false;
+        loadedWhich = owner.loadedWhich;
+        loadedRend = owner.loadedRend;
+        for (int i = 0; i < PENGUIN_HANDLEFC; i++) handle[i] = owner.handle[i];
+        for (int i = 0; i < PENGUIN_WAITFC; i++) wait[i] = owner.wait[i];
+        for (int i = 0; i < PENGUIN_WINFC; i++) win[i] = owner.win[i];
+        for (int i = 0; i < PENGUIN_LOSEFC; i++) lose[i] = owner.lose[i];
     }
 
     void LoadPenguin(SDL_Renderer* renderer, const char *whichOne, SDL_Rect rct) {
+        if (ownsTextures && loadedRend == renderer && loadedWhich == whichOne && handle[0] != nullptr) {
+            rend = renderer;
+            rect = rct;
+            return;
+        }
+        ClearTextures();
         rend = renderer;
         rect = rct;
+        ownsTextures = true;
+        loadedRend = renderer;
+        loadedWhich = whichOne ? whichOne : "";
 
         char rel[256];
         for (int i = 0; i < PENGUIN_HANDLEFC; i++) {
             snprintf(rel, sizeof(rel), "/gfx/pinguins/anime-shooter_%s_%04d.png", whichOne, i + 1);
-            if (handle[i]) SDL_DestroyTexture(handle[i]);
             handle[i] = IMG_LoadTexture(renderer, ASSET(rel).c_str());
         }
         for (int i = 0; i < PENGUIN_WAITFC; i++) {
             snprintf(rel, sizeof(rel), "/gfx/pinguins/wait_%s_%04d.png", whichOne, i + 1);
-            if (wait[i]) SDL_DestroyTexture(wait[i]);
             wait[i] = IMG_LoadTexture(renderer, ASSET(rel).c_str());
         }
         for (int i = 0; i < PENGUIN_WINFC; i++) {
             snprintf(rel, sizeof(rel), "/gfx/pinguins/win_%s_%04d.png", whichOne, i + 1);
-            if (win[i]) SDL_DestroyTexture(win[i]);
             win[i] = IMG_LoadTexture(renderer, ASSET(rel).c_str());
         }
         for (int i = 0; i < PENGUIN_LOSEFC; i++) {
             snprintf(rel, sizeof(rel), "/gfx/pinguins/loose_%s_%04d.png", whichOne, i + 1);
-            if (lose[i]) SDL_DestroyTexture(lose[i]);
             lose[i] = IMG_LoadTexture(renderer, ASSET(rel).c_str());
         }
     }
@@ -1055,8 +1093,8 @@ private:
     SetupSettings currentSettings;
     AudioMixer *audMixer = nullptr;
 
-    void PlaySFX(const char* id) {
-        if (audMixer != nullptr) audMixer->PlaySFX(id);
+    void PlaySFX(const char* id, float pitchRatio = 1.0f, float pan = 0.0f) {
+        if (audMixer != nullptr) audMixer->PlaySFX(id, pitchRatio, pan);
     }
 
     struct FontCloser {

@@ -44,9 +44,14 @@ jobs:
   changes:
     name: Detect changed paths
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
     outputs:
       client_unaffected: ${{ steps.filter.outputs.client_unaffected }}
       release_bump: ${{ steps.release.outputs.release_bump }}
+      tests_already_passed: ${{ steps.dedup.outputs.tests_already_passed }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -114,6 +119,43 @@ jobs:
           done <<< "$changed"
 
           echo "client_unaffected=$unaffected" >> "$GITHUB_OUTPUT"
+
+      # On a merge to main (never on PRs or tags), skip re-running ctest if the
+      # merged PR's head commit has the exact same Git tree SHA and already
+      # passed both Linux test jobs. Works for squash, merge, and rebase merges;
+      # fails open (runs tests) on any mismatch or API error.
+      - name: Did this exact tree already pass tests on its PR?
+        id: dedup
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          passed=false
+          if [ "$EVENT_NAME" = "push" ] && [ "$REF" = "refs/heads/main" ]; then
+            head_tree="$(git rev-parse "${SHA}^{tree}")"
+            pr_head="$(gh api "repos/${REPO}/commits/${SHA}/pulls" \
+              --jq "[.[] | select(.state == \"closed\" and .merge_commit_sha == \"${SHA}\")] | .[0].head.sha // empty" 2>/dev/null || true)"
+            if [ -n "$pr_head" ]; then
+              pr_tree="$(gh api "repos/${REPO}/git/commits/${pr_head}" --jq '.tree.sha // empty' 2>/dev/null || true)"
+              echo "HEAD tree: $head_tree"
+              echo "PR head ($pr_head) tree: $pr_tree"
+              if [ -n "$pr_tree" ] && [ "$pr_tree" = "$head_tree" ]; then
+                linux_ok="$(gh api "repos/${REPO}/commits/${pr_head}/check-runs" \
+                  --jq '[.check_runs[] | select(.name == "Linux (AppImage)" and .status == "completed" and .conclusion == "success")] | length' 2>/dev/null || echo 0)"
+                asan_ok="$(gh api "repos/${REPO}/commits/${pr_head}/check-runs" \
+                  --jq '[.check_runs[] | select(.name == "Linux (ASan/UBSan)" and .status == "completed" and .conclusion == "success")] | length' 2>/dev/null || echo 0)"
+                echo "PR checks ok -> Linux (AppImage): $linux_ok, Linux (ASan/UBSan): $asan_ok"
+                if [ "${linux_ok:-0}" -ge 1 ] && [ "${asan_ok:-0}" -ge 1 ]; then
+                  passed=true
+                fi
+              fi
+            fi
+          fi
+          echo "tests_already_passed=$passed" >> "$GITHUB_OUTPUT"
+          echo "tests_already_passed=$passed"
 
   # ────────────────────────────────────────────────────────────────
   # Runner availability check — the self-hosted Windows/WSL2 box is a
@@ -339,6 +381,7 @@ jobs:
       # runners do, so this contention has no hosted-runner equivalent to
       # have surfaced it earlier.
       - name: Run tests
+        if: needs.changes.outputs.tests_already_passed != 'true'
         env:
           SDL_AUDIODRIVER: dummy
           LD_LIBRARY_PATH: /tmp/fb-sdl3-deps-release/lib
@@ -424,7 +467,7 @@ jobs:
   test-linux-sanitizer:
     name: Linux (ASan/UBSan)
     needs: changes
-    if: needs.changes.outputs.release_bump != 'true'
+    if: needs.changes.outputs.release_bump != 'true' && needs.changes.outputs.tests_already_passed != 'true'
     # Always GitHub-hosted, unlike build-linux. The self-hosted WSL runner
     # takes one job at a time, so on main and tag pushes this job and
     # build-linux used to run back to back there (~10 + ~9 min, one of them

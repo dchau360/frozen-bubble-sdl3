@@ -198,6 +198,9 @@ FrozenBubble::FrozenBubble() {
     // goes through SDL_RenderCoordinatesFromWindow, which accounts for it.
     // Not on the web build, whose canvas is pinned at 640x480 below.
     fullscreen |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
+# if !defined(__ANDROID__) && !defined(__IOS_PORT__)
+    fullscreen |= SDL_WINDOW_RESIZABLE;
+# endif
 #endif
     window = SDL_CreateWindow(kBrandWindowTitle, resolution.x, resolution.y, fullscreen);
     // SDL3: texture scale mode is set per-texture, not globally via hint.
@@ -281,7 +284,6 @@ FrozenBubble::FrozenBubble() {
     }
 
     audMixer = AudioMixer::Instance();
-    hiscoreManager = HighscoreManager::Instance(renderer);
 
     // R4b: give ReplayRecorder a real sink backed by the on-disk rolling
     // library, and seed it with the persisted keep count. This is the one place
@@ -301,7 +303,8 @@ FrozenBubble::FrozenBubble() {
     ReplayRecorder::Instance()->SetKeepCount(GameSettings::Instance()->replayKeepCount());
 #endif
     init_effects((char*)g_dataDir.c_str());
-    UpdateTextScale();  // before the menus render their labels
+    UpdateTextScale();  // before the menus and highscores render their labels
+    hiscoreManager = HighscoreManager::Instance(renderer);
     mainMenu = new MainMenu(renderer);
     mainGame = new BubbleGame(renderer);
 
@@ -323,6 +326,7 @@ FrozenBubble::FrozenBubble() {
                 SDL_JoystickID id = gamepadIds[i];
                 ControllerState cs;
                 cs.id = id;
+                cs.pad = gp;
                 controllers.push_back(cs);
                 SDL_Log("Opened controller %d: %s", (int)controllers.size(), SDL_GetGamepadName(gp));
             }
