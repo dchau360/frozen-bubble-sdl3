@@ -1350,6 +1350,7 @@ private:
     int CountLivingPlayers();  // Count players still alive (original: living_players() at line 600)
     int CountLivingTeams();   // Count distinct teams with at least one alive player
     void ApplyPlayerLoss(BubbleArray& player);
+    void MigrateLeadAfterDeparture(const std::string& departedNick);
     void ResolveDangerZoneLosses();
     void ResolveRoundOutcome(
         int assertedWinnerIdx = -1,

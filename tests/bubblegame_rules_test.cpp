@@ -1275,6 +1275,58 @@ int main() {
         NetworkClientTestAccess::SetState(*nc, DISCONNECTED);
     }
 
+    // --- Host migration: the creator leaving mid-match hands the lead on ---
+    // Every client picks the remaining human with the lowest player id (the
+    // original's is_leader() rule), skipping bots; the next round's level then comes from them instead of everyone
+    // timing out on a sync from a player who is gone.
+    {
+        CHECK(IsLobbyBotNick("bot1-low") && IsLobbyBotNick("bot12-high") && IsLobbyBotNick("bot2-med"));
+        CHECK(!IsLobbyBotNick("bot") && !IsLobbyBotNick("bot-low") && !IsLobbyBotNick("bot1-max") &&
+              !IsLobbyBotNick("robot1-low") && !IsLobbyBotNick("zoe"));
+
+        BubbleGame game(renderer);
+        NetworkClient* nc = NetworkClient::Instance();
+        NetworkClientTestAccess::SetPlayerNick(*nc, "zed");
+        NetworkClientTestAccess::SetState(*nc, IN_GAME);
+        NetworkClientTestAccess::SetMyPlayerId(*nc, 40);
+        NetworkClientTestAccess::SetPlayerIdToNick(*nc,
+            {{10, "host"}, {20, "bot1-low"}, {30, "mia"}, {40, "zed"}});
+        GameRoom room;
+        room.creator = "host";
+        for (const char* n : {"host", "bot1-low", "mia", "zed"}) room.players.push_back({n, "", false});
+        NetworkClientTestAccess::SetCurrentGame(*nc, &room);
+
+        SetupSettings settings;
+        settings.playerCount = 4;
+        settings.networkGame = true;
+        settings.randomLevels = true;
+        settings.continueWhenPlayersLeave = true;
+        // NewGame as the leader (a joiner would wait for a level sync no
+        // one sends here), then hand the room back to its real creator.
+        room.creator = "zed";
+        game.NewGame(settings);
+        room.creator = "host";
+        CHECK(!nc->IsLeader());
+
+        int hostIdx = -1, miaIdx = -1;
+        for (int i = 0; i < 4; ++i) {
+            if (BubbleGameTestAccess::player(game, i).playerNickname == "host") hostIdx = i;
+            if (BubbleGameTestAccess::player(game, i).playerNickname == "mia") miaIdx = i;
+        }
+        CHECK(hostIdx > 0 && miaIdx > 0);
+        // A non-creator leaving changes nothing.
+        if (miaIdx > 0) BubbleGameTestAccess::depart(game, miaIdx);
+        CHECK(nc->RoomCreator() == "host");
+        // The creator leaving: mia has gone and bot1-low is a bot, so zed
+        // (this client) leads now.
+        if (hostIdx > 0) BubbleGameTestAccess::depart(game, hostIdx);
+        CHECK(nc->RoomCreator() == "zed");
+        CHECK(nc->IsLeader());
+
+        NetworkClientTestAccess::SetCurrentGame(*nc, nullptr);
+        NetworkClientTestAccess::SetState(*nc, DISCONNECTED);
+    }
+
     // --- SmoothTowards: damps the aim guide's per-frame deltaScale jitter --
     //
     // SDL_GetTicks() has whole-millisecond resolution, so a steady 60fps
