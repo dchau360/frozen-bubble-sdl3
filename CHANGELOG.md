@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.4.170
+
+- **Typing in lobby chat no longer starts or leaves the game.** In the expanded chat field, an "s" started the room's game for the host and a "p" left the room. Letters typed into any menu field now stay in the field.
+- **Pick start level types each digit once.** On desktop every digit went in twice, and the number pad's 1-9 now work too.
+- **More fields work with a phone or TV keyboard.** The server port and join-by-name fields now take on-screen keyboard input, and in the browser on a phone or tablet a new high score asks for your name in a prompt (there was no way to type one before). High-score names no longer cut a letter in half.
+
 ## v2.4.169
 
 - **Steadier online connections.** The game, the online highscores and lobby bots now share one connection layer on every platform. The browser version waits for the server's greeting before counting itself connected, like the desktop and phone versions, and a connection that can't keep up is dropped cleanly instead of stalling the game.
