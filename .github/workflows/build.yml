@@ -1108,7 +1108,7 @@ jobs:
         run: |
           EMSDK_PORTS="$(dirname $(which emcc))/tools/ports"
           EMSDK_SETTINGS_JS="$(dirname $(which emcc))/src/settings.js"
-          EMSDK_SETTINGS_PY="$(dirname $(which emcc))/tools/settings.py"
+          EMSDK_TOOLS="$(dirname $(which emcc))/tools"
 
           # Use port files bundled in the repo (from pending PRs #26571 and #24634)
           cp tools/ports/sdl3_mixer.py "$EMSDK_PORTS/sdl3_mixer.py"
@@ -1121,9 +1121,23 @@ jobs:
           var SDL3_MIXER_FORMATS = [];' "$EMSDK_SETTINGS_JS"
           fi
 
-          # Add to PORTS_SETTINGS in settings.py
-          if ! grep -q 'SDL3_MIXER_FORMATS' "$EMSDK_SETTINGS_PY"; then
-            sed -i "s/'SDL2_MIXER_FORMATS'/'SDL2_MIXER_FORMATS', 'SDL3_IMAGE_FORMATS', 'SDL3_MIXER_FORMATS'/" "$EMSDK_SETTINGS_PY"
+          # Add to PORTS_SETTINGS, the compile-time settings a port may read
+          # (emcc rejects any other setting before linking). Newer Emscripten
+          # keeps that set in tools/settings_metadata.py; older releases kept
+          # it in tools/settings.py. Patch whichever file holds it, and fail
+          # loudly if neither does, rather than a silent no-op that only
+          # surfaces as an assertion on every source file in the build.
+          patched=0
+          for f in "$EMSDK_TOOLS/settings_metadata.py" "$EMSDK_TOOLS/settings.py"; do
+            [ -f "$f" ] && grep -q "'SDL2_MIXER_FORMATS'" "$f" || continue
+            if ! grep -q 'SDL3_MIXER_FORMATS' "$f"; then
+              sed -i "s/'SDL2_MIXER_FORMATS'/'SDL2_MIXER_FORMATS', 'SDL3_IMAGE_FORMATS', 'SDL3_MIXER_FORMATS'/" "$f"
+            fi
+            patched=1
+          done
+          if [ "$patched" != 1 ]; then
+            echo "::error::PORTS_SETTINGS (SDL2_MIXER_FORMATS) not found in this Emscripten's tools/; the port settings patch needs updating"
+            exit 1
           fi
 
           # Suppress SDL3 experimental warning that breaks -Werror
