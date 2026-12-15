@@ -6,23 +6,16 @@
 
 #include <SDL3/SDL.h>
 
-#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <memory>
 #include <vector>
 
+#include "linetransport.h"
+
 #ifdef __WASM_PORT__
 #include <emscripten.h>
-#include <emscripten/websocket.h>
-#else
-#include "socket_compat.h"
-#include <cerrno>
-#include <thread>
-#ifndef _WIN32
-#include <netdb.h>
-#endif
 #endif
 
 namespace worldscores {
@@ -145,208 +138,13 @@ std::string Host() {
 }
 
 // ---------------------------------------------------------------------------
-// Transport: one line-based connection, polled from the main thread.
-// ---------------------------------------------------------------------------
-
-class Transport {
-public:
-    virtual ~Transport() = default;
-    // Queue a line (without "\n") to send once connected.
-    virtual void Send(const std::string& line) = 0;
-    // Advances the connection and appends every complete line that arrived.
-    // False once it has failed or closed.
-    virtual bool Poll(std::vector<std::string>& lines) = 0;
-};
-
-#ifdef __WASM_PORT__
-
-// The browser build reaches fb-server the way NetworkClient does: wss:// on
-// 443 through the server's nginx when the page is HTTPS, fb-server's own
-// ws:// on 1511 otherwise.
-class WebSocketTransport : public Transport {
-public:
-    explicit WebSocketTransport(const std::string& host, int port) {
-        const bool https = EM_ASM_INT({ return location.protocol === 'https:' ? 1 : 0; });
-        std::string url = std::string(https ? "wss://" : "ws://") + host + ":" +
-                          std::to_string(port > 0 ? port : (https ? 443 : kNativePort));
-        EmscriptenWebSocketCreateAttributes attrs;
-        emscripten_websocket_init_create_attributes(&attrs);
-        attrs.url = url.c_str();
-        attrs.protocols = nullptr;
-        attrs.createOnMainThread = EM_TRUE;
-        ws = emscripten_websocket_new(&attrs);
-        if (ws <= 0) { failed = true; return; }
-        emscripten_websocket_set_onopen_callback(ws, this, OnOpen);
-        emscripten_websocket_set_onclose_callback(ws, this, OnClose);
-        emscripten_websocket_set_onerror_callback(ws, this, OnError);
-        emscripten_websocket_set_onmessage_callback(ws, this, OnMessage);
-    }
-    ~WebSocketTransport() override {
-        if (ws > 0) {
-            emscripten_websocket_close(ws, 1000, "");
-            emscripten_websocket_delete(ws);
-        }
-    }
-    void Send(const std::string& line) override {
-        const std::string msg = line + "\n";
-        if (open) emscripten_websocket_send_utf8_text(ws, msg.c_str());
-        else queued.push_back(msg);
-    }
-    bool Poll(std::vector<std::string>& lines) override {
-        size_t nl;
-        while ((nl = buffer.find('\n')) != std::string::npos) {
-            lines.push_back(buffer.substr(0, nl));
-            buffer.erase(0, nl + 1);
-        }
-        return !failed;
-    }
-
-private:
-    static EM_BOOL OnOpen(int, const EmscriptenWebSocketOpenEvent*, void* user) {
-        auto* self = static_cast<WebSocketTransport*>(user);
-        self->open = true;
-        for (const auto& m : self->queued) emscripten_websocket_send_utf8_text(self->ws, m.c_str());
-        self->queued.clear();
-        return EM_TRUE;
-    }
-    static EM_BOOL OnClose(int, const EmscriptenWebSocketCloseEvent*, void* user) {
-        static_cast<WebSocketTransport*>(user)->failed = true;
-        return EM_TRUE;
-    }
-    static EM_BOOL OnError(int, const EmscriptenWebSocketErrorEvent*, void* user) {
-        static_cast<WebSocketTransport*>(user)->failed = true;
-        return EM_TRUE;
-    }
-    static EM_BOOL OnMessage(int, const EmscriptenWebSocketMessageEvent* e, void* user) {
-        if (e->data && e->numBytes)
-            static_cast<WebSocketTransport*>(user)->buffer.append((const char*)e->data, e->numBytes);
-        return EM_TRUE;
-    }
-
-    EMSCRIPTEN_WEBSOCKET_T ws = 0;
-    bool open = false, failed = false;
-    std::vector<std::string> queued;
-    std::string buffer;
-};
-
-#else
-
-// Native: the lookup on a detached worker that owns its result block jointly
-// with us (NetworkClient::Connect has the full reasoning), then a
-// non-blocking connect polled each frame.
-class SocketTransport : public Transport {
-public:
-    SocketTransport(const std::string& host, int port) {
-        socket_init();
-        auto r = std::make_shared<Resolve>();
-        resolve = r;
-        std::thread([r, host, port]() {
-            struct addrinfo hints;
-            struct addrinfo* res = nullptr;
-            std::memset(&hints, 0, sizeof(hints));
-            hints.ai_family = AF_INET;
-            hints.ai_socktype = SOCK_STREAM;
-            const std::string portStr = std::to_string(port);
-            bool ok = false;
-            if (getaddrinfo(host.c_str(), portStr.c_str(), &hints, &res) == 0 && res) {
-                std::memcpy(&r->addr, res->ai_addr, sizeof(r->addr));
-                ok = true;
-            }
-            if (res) freeaddrinfo(res);
-            r->ok.store(ok);
-            r->done.store(true);
-        }).detach();
-    }
-    ~SocketTransport() override {
-        if (fd >= 0) SOCKET_CLOSE(fd);
-    }
-    void Send(const std::string& line) override { out += line + "\n"; }
-    bool Poll(std::vector<std::string>& lines) override {
-        if (failed) return false;
-        if (phase == 0) {
-            if (!resolve->done.load()) return true;
-            if (!resolve->ok.load()) return Fail();
-            fd = (int)socket(AF_INET, SOCK_STREAM, 0);
-            if (fd == (int)INVALID_SOCKET) { fd = -1; return Fail(); }
-#ifdef _WIN32
-            u_long nb = 1;
-            ioctlsocket(fd, FIONBIO, &nb);
-#else
-            fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
-#endif
-            struct sockaddr_in addr = resolve->addr;
-            const int rc = connect(fd, (struct sockaddr*)&addr, sizeof(addr));
-#ifdef _WIN32
-            const bool inFlight = rc < 0 && SOCK_ERRNO == WSAEWOULDBLOCK;
-#else
-            const bool inFlight = rc < 0 && (errno == EINPROGRESS || errno == EWOULDBLOCK);
-#endif
-            if (rc < 0 && !inFlight) return Fail();
-            phase = rc == 0 ? 2 : 1;
-            return true;
-        }
-        if (phase == 1) {
-            fd_set wfds;
-            FD_ZERO(&wfds);
-            FD_SET(fd, &wfds);
-            struct timeval noWait{0, 0};
-            if (select(fd + 1, nullptr, &wfds, nullptr, &noWait) <= 0) return true;
-            int soErr = 0;
-            socklen_t len = sizeof(soErr);
-#ifdef _WIN32
-            char* p = reinterpret_cast<char*>(&soErr);
-#else
-            void* p = &soErr;
-#endif
-            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, p, &len) != 0 || soErr != 0) return Fail();
-            phase = 2;
-        }
-        while (!out.empty()) {
-            const ssize_t n = send(fd, out.data(), out.size(), MSG_NOSIGNAL);
-            if (n > 0) { out.erase(0, (size_t)n); continue; }
-            if (n < 0 && SOCK_WOULD_BLOCK(SOCK_ERRNO)) break;
-            return Fail();
-        }
-        char buf[2048];
-        for (;;) {
-            const ssize_t n = recv(fd, buf, sizeof(buf), MSG_DONTWAIT);
-            if (n > 0) { in.append(buf, (size_t)n); continue; }
-            if (n < 0 && SOCK_WOULD_BLOCK(SOCK_ERRNO)) break;
-            failed = true;  // closed or broken; still hand over what arrived
-            break;
-        }
-        size_t nl;
-        while ((nl = in.find('\n')) != std::string::npos) {
-            std::string line = in.substr(0, nl);
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            lines.push_back(line);
-            in.erase(0, nl + 1);
-        }
-        return !failed;
-    }
-
-private:
-    struct Resolve {
-        std::atomic<bool> done{false}, ok{false};
-        struct sockaddr_in addr{};
-    };
-    bool Fail() { failed = true; return false; }
-
-    std::shared_ptr<Resolve> resolve;
-    int fd = -1;
-    int phase = 0;  // 0 resolving, 1 connecting, 2 connected
-    bool failed = false;
-    std::string out, in;
-};
-
-#endif
-
-// ---------------------------------------------------------------------------
 // Session: banner -> AUTH -> AUTHSIG -> HISCORE/HISCORES -> close.
 // ---------------------------------------------------------------------------
 
 struct Session {
-    std::unique_ptr<Transport> transport;
+    std::unique_ptr<LineTransport> transport;
+    // Queue one protocol line.
+    void Send(const std::string& line) { transport->SendText(line + "\n"); }
     Uint64 deadline = 0;
     bool signIn = false;       // send AUTH (and any pending runs)
     bool fetchBoards = false;
@@ -380,17 +178,17 @@ bool ReplyTo(const std::string& line, const char* cmd, std::string& payload) {
 void SendRequests(Session& s) {
     s.sentRequests = true;
     if (s.deleteAccount) {
-        s.transport->Send("FB/1.3 DELETEACCOUNT");
+        s.Send("FB/1.3 DELETEACCOUNT");
         ++s.awaiting;
         return;
     }
     if (s.pin == PinAction::Set) {
-        s.transport->Send("FB/1.3 SETPIN " + pinCode + " " + SubmitNick());
+        s.Send("FB/1.3 SETPIN " + pinCode + " " + SubmitNick());
         ++s.awaiting;
         return;
     }
     if (s.pin == PinAction::Link) {
-        s.transport->Send("FB/1.3 LINKPIN " + pinName + " " + pinCode);
+        s.Send("FB/1.3 LINKPIN " + pinName + " " + pinCode);
         ++s.awaiting;
         return;
     }
@@ -400,11 +198,11 @@ void SendRequests(Session& s) {
         // was given, so a session without it changes nothing. Its "COUNTRY:"
         // reply is just not read.
         const std::string& country = GameSettings::Instance()->lastCountry();
-        if (!country.empty()) s.transport->Send("FB/1.3 COUNTRY " + country);
+        if (!country.empty()) s.Send("FB/1.3 COUNTRY " + country);
         for (int b = 0; b < kBoards; ++b) {
             const Run& r = s.submitting[b];
             if (r.level <= 0) continue;
-            s.transport->Send("FB/1.3 HISCORE " + std::to_string(b) + " " + std::to_string(r.level) +
+            s.Send("FB/1.3 HISCORE " + std::to_string(b) + " " + std::to_string(r.level) +
                               " " + std::to_string(r.timeMs) + " " + std::to_string(r.points) +
                               " " + nick + " " + std::to_string(r.shots));
             ++s.awaiting;
@@ -412,7 +210,7 @@ void SendRequests(Session& s) {
     }
     if (s.fetchBoards) {
         for (int b = 0; b < kBoards; ++b) {
-            s.transport->Send("FB/1.3 HISCORES " + std::to_string(b));
+            s.Send("FB/1.3 HISCORES " + std::to_string(b));
             ++s.awaiting;
         }
     }
@@ -432,13 +230,13 @@ void HandleLine(Session& s, const std::string& line) {
             s.error = "The server can't do PINs yet. Try again after it is updated.";
             return;
         }
-        if (s.signIn) s.transport->Send("FB/1.3 AUTH " + playeraccount::PublicKeyHex());
+        if (s.signIn) s.Send("FB/1.3 AUTH " + playeraccount::PublicKeyHex());
         else SendRequests(s);
     } else if (ReplyTo(line, "AUTH", payload)) {
         if (payload.compare(0, 10, "CHALLENGE ") == 0) {
             const std::string sig = playeraccount::SignChallenge(payload.substr(10));
             if (sig.empty()) { s.failed = true; s.error = "Couldn't sign in."; return; }
-            s.transport->Send("FB/1.3 AUTHSIG " + sig);
+            s.Send("FB/1.3 AUTHSIG " + sig);
         } else {
             s.failed = true;
             s.error = "Couldn't sign in.";
@@ -513,9 +311,13 @@ void Start(bool withBoards, bool deleteAccount = false, PinAction pin = PinActio
         for (int b = 0; b < kBoards; ++b) s->submitting[b] = pending[b];
     const int port = testMode ? testPort : 0;
 #ifdef __WASM_PORT__
-    s->transport = std::make_unique<WebSocketTransport>(host, port);
+    // The browser reaches fb-server the way NetworkClient does: wss:// on 443
+    // through the server's nginx when the page is HTTPS, fb-server's own
+    // ws:// on 1511 otherwise.
+    const bool https = EM_ASM_INT({ return location.protocol === 'https:' ? 1 : 0; });
+    s->transport = LineTransport::Open(host, port > 0 ? port : (https ? 443 : kNativePort));
 #else
-    s->transport = std::make_unique<SocketTransport>(host, port > 0 ? port : kNativePort);
+    s->transport = LineTransport::Open(host, port > 0 ? port : kNativePort);
 #endif
     s->deadline = SDL_GetTicks() + kSessionTimeoutMs;
     if (withBoards) {
@@ -702,12 +504,12 @@ const char* WebUrl() {
 
 void Pump(bool inGame) {
     if (session) {
-        std::vector<std::string> lines;
-        const bool alive = session->transport->Poll(lines);
-        for (const auto& line : lines) {
-            HandleLine(*session, line);
-            if (session->failed) break;
-        }
+        LineTransport& t = *session->transport;
+        t.Poll();
+        // Lines that arrived before a close are still read.
+        std::string line;
+        while (!session->failed && t.PopLine(line)) HandleLine(*session, line);
+        const bool alive = !t.IsClosed();
         const bool done = session->sentRequests && session->awaiting <= 0;
         if (done || session->failed || !alive || SDL_GetTicks() > session->deadline) {
             Finish();

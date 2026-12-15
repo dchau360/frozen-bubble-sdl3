@@ -60,6 +60,7 @@ set(FROZEN_BUBBLE_CORE_SOURCES
     ${FB_SRC}/bubblegame_state.cpp
     ${FB_SRC}/worldboard.cpp
     ${FB_SRC}/worldscores.cpp
+    ${FB_SRC}/linetransport.cpp
     ${FB_SRC}/netbot.cpp
     ${FB_SRC}/netview.cpp
     ${FB_SRC}/tournamentstate.cpp
