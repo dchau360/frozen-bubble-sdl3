@@ -443,6 +443,9 @@ struct BubbleArray {
     unsigned botRng = 0;              // own stream, independent of the game's rand()
     float botTargetAngle = -1.0f;     // < 0 when it has not chosen a shot yet
     float botThinkFrames = 0;           // deliberate pause before it commits
+    // The bot's next press is the Swap button: with the pocket empty it
+    // pockets the loaded bubble, with one pocketed it fires that one.
+    bool botSwap = false;
 
     // Network game action flags (original: $actions{$player}{mp_fire} and {mp_stick})
     bool mpFirePending = false;  // Set to true when we receive 'f' message, cleared after firing

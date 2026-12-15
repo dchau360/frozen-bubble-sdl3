@@ -161,6 +161,105 @@ int main() {
         CHECK(row == shot.row && col == shot.col);
     }
 
+    // Every goal still finds the pop, and its angle still lands where the
+    // bot predicted, refined angles between the fan's included.
+    for (BubbleAI::Goal goal : {BubbleAI::Goal::Survive, BubbleAI::Goal::Clear,
+                                BubbleAI::Goal::Pop, BubbleAI::Goal::PopNow}) {
+        BubbleArray board;
+        ShapeCentreBoard(board);
+        FillRows(board, 3, 0);
+        board.bubbleMap[3][3].bubbleId = 6;
+        board.bubbleMap[3][4].bubbleId = 6;
+        unsigned rng = 4242;
+        const BubbleAI::Shot shot =
+            BubbleAI::ChooseShot(board, 6, false, BubbleAI::Skill::Hard, &rng, goal);
+        CHECK(shot.valid);
+        CHECK(BubbleAI::ScoreLanding(board, shot.row, shot.col, 6) >= 3);
+        int row = -1, col = -1;
+        CHECK(BubbleAI::PredictLanding(board, shot.angle, 6, false, &row, &col));
+        CHECK(row == shot.row && col == shot.col);
+    }
+
+    // A pocket only a thin band of angles reaches: the hard bot finds a pop
+    // there even when no angle of the coarse fan lands in it. Searched for
+    // rather than hand-built: random ragged boards from a fixed seed, until
+    // one has an empty cell reachable between two fan angles but by none of
+    // them, with two neighbours to colour so that landing there pops.
+    {
+        bool tested = false;
+        unsigned seed = 2024;
+        auto rnd = [&seed]() { seed = seed * 1103515245u + 12345u; return (seed >> 16) & 0x7fff; };
+        for (int attempt = 0; attempt < 400 && !tested; ++attempt) {
+            BubbleArray board;
+            ShapeCentreBoard(board);
+            const int depth = 3 + (int)(rnd() % 5);
+            for (int r = 0; r <= depth; ++r)
+                for (int c = 0; c < (int)board.bubbleMap[r].size(); ++c)
+                    board.bubbleMap[r][c].bubbleId = (r == 0 || rnd() % 4 != 0) ? 0 : -1;
+            board.nextBubble = 9;
+            for (int r = 0; r < 13 && !tested; ++r) {
+                for (int c = 0; c < (int)board.bubbleMap[r].size() && !tested; ++c) {
+                    if (board.bubbleMap[r][c].bubbleId != -1) continue;
+                    if (ReachableAt(board, 6, false, r, c)) continue;
+                    bool fine = false;
+                    for (int i = 0; i < 960 && !fine; ++i) {
+                        const float angle = 0.1f + (float(PI) - 0.2f) * (float)i / 960.0f;
+                        int rr = -1, cc = -1;
+                        fine = BubbleAI::PredictLanding(board, angle, 6, false, &rr, &cc) &&
+                               rr == r && cc == c;
+                    }
+                    if (!fine) continue;
+                    int coloured = 0;
+                    for (int nr = 0; nr < 13 && coloured < 2; ++nr)
+                        for (int nc = 0; nc < (int)board.bubbleMap[nr].size() && coloured < 2; ++nc)
+                            if (board.bubbleMap[nr][nc].bubbleId == 0 && TestAdjacent(board, r, c, nr, nc)) {
+                                board.bubbleMap[nr][nc].bubbleId = 6;
+                                ++coloured;
+                            }
+                    if (coloured < 2) continue;
+                    // Only a real test if no fan angle pops anything either.
+                    bool fanPops = false;
+                    for (int i = 0; i < 61 && !fanPops; ++i) {
+                        const float angle = 0.1f + (float(PI) - 0.2f) * (float)i / 60.0f;
+                        int rr = -1, cc = -1;
+                        fanPops = BubbleAI::PredictLanding(board, angle, 6, false, &rr, &cc) &&
+                                  BubbleAI::ScoreLanding(board, rr, cc, 6) >= 3;
+                    }
+                    if (fanPops) continue;
+                    tested = true;
+                    unsigned rng = 1;
+                    const BubbleAI::Shot shot =
+                        BubbleAI::ChooseShot(board, 6, false, BubbleAI::Skill::Hard, &rng);
+                    CHECK(shot.valid);
+                    CHECK(BubbleAI::ScoreLanding(board, shot.row, shot.col, 6) >= 3);
+                    int pr = -1, pc = -1;
+                    CHECK(BubbleAI::PredictLanding(board, shot.angle, 6, false, &pr, &pc));
+                    CHECK(pr == shot.row && pc == shot.col);
+                }
+            }
+        }
+        CHECK(tested);   // the seed above does find one; a physics change may need a new seed
+    }
+
+    // FB_AI_BENCH=1 times a hard bot's decision on a busy board.
+    if (SDL_getenv("FB_AI_BENCH")) {
+        BubbleArray board;
+        ShapeCentreBoard(board);
+        unsigned seed = 7;
+        for (int r = 0; r <= 8; ++r)
+            for (int c = 0; c < (int)board.bubbleMap[r].size(); ++c) {
+                seed = seed * 1103515245u + 12345u;
+                board.bubbleMap[r][c].bubbleId = (seed >> 16) % 6;
+            }
+        board.nextBubble = 2;
+        const Uint64 t0 = SDL_GetTicksNS();
+        for (int k = 0; k < 20; ++k) {
+            unsigned rng = k;
+            BubbleAI::ChooseShot(board, k % 6, false, BubbleAI::Skill::Hard, &rng);
+        }
+        std::fprintf(stderr, "Hard ChooseShot: %.2f ms\n", (SDL_GetTicksNS() - t0) / 20.0 / 1e6);
+    }
+
     // With no pop available the bot still commits to a shot, and prefers to
     // park it high: depth is what ends the round.
     {
