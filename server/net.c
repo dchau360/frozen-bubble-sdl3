@@ -839,12 +839,75 @@ static char * get_greets_msg(void)
 }
 
 static char * http_get(char* host, int port, char* path);
-static void download_blacklisted_IPs(void)
+
+/* The master server is fetched on a worker thread, never on the event loop:
+ * http_get() resolves a name, connects with no timeout and then waits up to
+ * 20s per read, so a slow or unreachable www.frozen-bubble.org used to freeze
+ * every game on the server for as long as it took (an ADMIN_REREAD, or a
+ * Windows server's periodic re-registration). One worker at a time
+ * (http_busy), since gethostbyname() is not thread-safe; a fetch asked for
+ * while one is running is dropped, and the next reread asks again. The
+ * downloaded list is handed back through blacklist_pending and installed by
+ * the loop itself (install_pending_blacklist()), so blacklisted_IPs is only
+ * ever touched on the main thread. */
+static gint http_busy = 0;
+static GMutex blacklist_mutex;
+static char* blacklist_pending = NULL;
+
+static gpointer blacklist_worker(gpointer data)
 {
+        (void)data;
         char* doc = http_get("www.frozen-bubble.org", 80, "/servers/blacklisted_IPs");
         if (doc) {
-                if (blacklisted_IPs)
-                        free(blacklisted_IPs);
+                g_mutex_lock(&blacklist_mutex);
+                free(blacklist_pending);
+                blacklist_pending = doc;
+                g_mutex_unlock(&blacklist_mutex);
+        }
+        g_atomic_int_set(&http_busy, 0);
+        return NULL;
+}
+
+static gpointer register_worker(gpointer data)
+{
+        (void)data;
+        register_server(1);
+        g_atomic_int_set(&http_busy, 0);
+        return NULL;
+}
+
+static void start_http_worker(GThreadFunc func, const char* name)
+{
+        if (!g_atomic_int_compare_and_exchange(&http_busy, 0, 1)) {
+                l1(OUTPUT_TYPE_INFO, "Master server busy, skipping %s.", name);
+                return;
+        }
+        GThread* t = g_thread_try_new(name, func, NULL, NULL);
+        if (t)
+                g_thread_unref(t);
+        else
+                g_atomic_int_set(&http_busy, 0);
+}
+
+static void download_blacklisted_IPs(void)
+{
+        start_http_worker(blacklist_worker, "blacklist");
+}
+
+void register_server_async(void)
+{
+        start_http_worker(register_worker, "register");
+}
+
+static void install_pending_blacklist(void)
+{
+        char* doc;
+        g_mutex_lock(&blacklist_mutex);
+        doc = blacklist_pending;
+        blacklist_pending = NULL;
+        g_mutex_unlock(&blacklist_mutex);
+        if (doc) {
+                free(blacklisted_IPs);
                 blacklisted_IPs = asprintf_(",%s", doc);
                 free(doc);
         }
@@ -880,6 +943,7 @@ void connections_manager(void)
                 tournament_tick(g_get_monotonic_time() / G_USEC_PER_SEC);
                 game_tick(g_get_monotonic_time());
                 reregister_server_if_needed();
+                install_pending_blacklist();
 
                 if (recalculate_list_games)
                         calculate_list_games();

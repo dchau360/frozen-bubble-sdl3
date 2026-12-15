@@ -61,6 +61,7 @@ int conn_recently_active(int fd);
 void create_server(int argc, char **argv);
 void register_server(int silent);
 void unregister_server(void);
+void register_server_async(void);
 void close_server(void);
 void reread(void);
 
