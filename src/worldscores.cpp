@@ -51,6 +51,7 @@ int testPort = 0;
 bool testMode = false;
 
 Run pending[kBoards];
+int pendingSpGames = 0;
 bool pendingLoaded = false;
 
 WorldBoard boards[kBoards];
@@ -166,6 +167,7 @@ struct Session {
     PinAction pin = PinAction::None;  // SETPIN/LINKPIN instead of HISCORE/HISCORES
     bool pinOk = false;               // ...and the server said OK
     Run submitting[kBoards];
+    int submittingSpGames = 0;
     int awaiting = 0;          // replies still owed
     bool sentRequests = false;
     bool failed = false;
@@ -219,6 +221,10 @@ void SendRequests(Session& s) {
         // reply is just not read.
         const std::string& country = GameSettings::Instance()->lastCountry();
         if (!country.empty()) s.Send("FB/1.3 COUNTRY " + country);
+        if (s.submittingSpGames > 0) {
+            s.Send("FB/1.3 SPGAME " + nick + " " + std::to_string(s.submittingSpGames));
+            ++s.awaiting;
+        }
         for (int b = 0; b < kBoards; ++b) {
             const Run& r = s.submitting[b];
             if (r.level <= 0) continue;
@@ -276,6 +282,10 @@ void HandleLine(Session& s, const std::string& line) {
         }
         NoteSignedIn(payload.substr(3, 16));
         SendRequests(s);
+    } else if (ReplyTo(line, "SPGAME", payload)) {
+        pendingSpGames = std::max(0, pendingSpGames - s.submittingSpGames);
+        s.submittingSpGames = 0;
+        --s.awaiting;
     } else if (ReplyTo(line, "HISCORE", payload)) {
         // OK, or INVALID (which a retry would only repeat): either way the
         // server has answered for the oldest submission still owed.
@@ -345,8 +355,10 @@ void Start(bool withBoards, bool deleteAccount = false, PinAction pin = PinActio
     // then under whichever account the device signs in as.
     s->signIn = (accountAction || SendingEnabled()) && pin != PinAction::PlayerStats;
     s->fetchBoards = withBoards && !accountAction && pin != PinAction::PlayerStats;
-    if (s->signIn && !accountAction)
+    if (s->signIn && !accountAction) {
         for (int b = 0; b < kBoards; ++b) s->submitting[b] = pending[b];
+        s->submittingSpGames = pendingSpGames;
+    }
     const int port = testMode ? testPort : 0;
 #ifdef __WASM_PORT__
     // The browser reaches fb-server the way NetworkClient does: wss:// on 443
@@ -428,6 +440,11 @@ bool Available() {
 
 bool SendingEnabled() {
     return Available() && GameSettings::Instance()->worldHighscoresEnabled();
+}
+
+void RecordSinglePlayerGame() {
+    if (!SendingEnabled()) return;
+    pendingSpGames = std::min(pendingSpGames + 1, 100);
 }
 
 void RecordRun(int track, int level, int timeMs, int shots) {

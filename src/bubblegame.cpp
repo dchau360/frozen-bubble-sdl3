@@ -19,6 +19,7 @@
 
 #include "frozenbubble.h"
 #include "bubblegame.h"
+#include "worldscores.h"
 #include "audiomixer.h"
 #include "highscoremanager.h"
 #include "transitionmanager.h"
@@ -531,6 +532,10 @@ void BubbleGame::NewGame(SetupSettings setup) {
     for (Uint64& t : swapTagStartMs) t = 0;
     runEligibleForWorld = !setup.networkGame && setup.playerCount == 1 && !setup.randomLevels &&
                           !setup.mpTraining && !setup.localMultiplayer && setup.startLevel == 1;
+    if (EffectsEnabled() && !setup.networkGame && setup.playerCount == 1 &&
+        !setup.localMultiplayer && !setup.mpTraining) {
+        worldscores::RecordSinglePlayerGame();
+    }
     connectedPlayerCount = setup.playerCount;  // Reset connected count for new game
     gameStartTime = SDL_GetTicks();
     // One gameplay RNG stream for the whole match; seeded here and left

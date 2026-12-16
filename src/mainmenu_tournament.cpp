@@ -122,11 +122,11 @@ void MainMenu::TournamentPanelRender() {
         tournamentButtons.push_back({"Back", "HIST_BACK"});
     } else if (!s) {
         text("Single elimination · 4–16 players · First to 2 wins", 18, 45);
+        for (const auto& item : net->tournaments.list)
+            tournamentButtons.push_back({item.owner + " · " + std::to_string(item.count) + " · " + item.state, "VIEW " + std::to_string(item.id)});
         tournamentButtons.push_back({"Create tournament", "CONFIGURE"});
         tournamentButtons.push_back({"Recent results", "SHOW_HISTORY"});
         tournamentButtons.push_back({"Refresh", "LIST"});
-        for (const auto& item : net->tournaments.list)
-            tournamentButtons.push_back({item.owner + " · " + std::to_string(item.count) + " · " + item.state, "VIEW " + std::to_string(item.id)});
         tournamentButtons.push_back({"Back to lobby", "CLOSE"});
     } else {
         std::string status = s->state;
@@ -199,7 +199,7 @@ void MainMenu::TournamentPanelRender() {
             }
         }
         if (s->state == "registration") {
-            text("Classic · 8 colors · Compression on · Aim guide off", 18, 338, menulist::kMuted);
+            text("Ruleset locked in by organizer", 18, 338, menulist::kMuted);
             text("Mouse/touch on · Leaving or disconnecting forfeits", 18, 362, menulist::kMuted);
         }
         tournamentButtons = TournamentActions(s, net->tournaments.ActiveId() && net->tournaments.ActiveId() != s->id);
@@ -213,10 +213,20 @@ void MainMenu::TournamentPanelRender() {
     }
     tournamentSelection = std::clamp(tournamentSelection, 0, std::max(0, static_cast<int>(tournamentButtons.size()) - 1));
     BeginPanelTapRows(&tournamentSelection);
+    const size_t browseListCount = (!s && !tournamentConfirm && !tournamentShowingHistory && !tournamentConfiguring)
+        ? net->tournaments.list.size() : 0;
     for (size_t i = 0; i < tournamentButtons.size(); ++i) {
         SDL_Rect r;
-        if (!s && !tournamentConfirm && !tournamentShowingHistory) r = {18, 87 + static_cast<int>(i) * 30, 604, 27};
-        else r = {18 + static_cast<int>(i % 4) * 153, 396 + static_cast<int>(i / 4) * 29, 146, 26};
+        if (!s && !tournamentConfirm && !tournamentShowingHistory && !tournamentConfiguring) {
+            if (i < browseListCount) {
+                r = {18, 78 + static_cast<int>(i) * 34, 604, 29};
+            } else {
+                const int bi = static_cast<int>(i - browseListCount);
+                r = {18 + bi * 153, 396, 146, 26};
+            }
+        } else {
+            r = {18 + static_cast<int>(i % 4) * 153, 396 + static_cast<int>(i / 4) * 29, 146, 26};
+        }
         menulist::SetDrawColor(rend, i == static_cast<size_t>(tournamentSelection) ? menulist::kButtonFocus : menulist::kButtonFill, 255);
         auto fr = ToFRect(r); SDL_RenderFillRect(rend, &fr);
         text(tournamentButtons[i].label, r.x + 7, r.y + 3, i == static_cast<size_t>(tournamentSelection) ? menulist::kGold : menulist::kText);
@@ -239,7 +249,11 @@ bool MainMenu::TournamentPanelKey(SDL_Event* e) {
         if (tournamentConfirm) { tournamentConfirm = false; tournamentSelection = 0; }
         else if (tournamentConfiguring) { tournamentConfiguring = false; tournamentSelection = 0; }
         else if (tournamentShowingHistory) { tournamentShowingHistory = false; tournamentSelection = 0; }
-        else if (tournamentViewId) { tournamentViewId = 0; showingTournament = false; }
+        else if (tournamentViewId) {
+            NetworkClient::Instance()->TournamentCommand("WATCH 0");
+            tournamentViewId = 0;
+            showingTournament = false;
+        }
         else showingTournament = false;
         return true;
     }
@@ -248,7 +262,11 @@ bool MainMenu::TournamentPanelKey(SDL_Event* e) {
     else if ((key == SDLK_RETURN || key == SDLK_SPACE) && count) {
         auto* net = NetworkClient::Instance();
         const auto command = tournamentButtons[std::clamp(tournamentSelection, 0, count - 1)].command;
-        if (command == "CLOSE" || command == "BACK") { showingTournament = false; }
+        if (command == "CLOSE" || command == "BACK") {
+            if (tournamentViewId) net->TournamentCommand("WATCH 0");
+            tournamentViewId = 0;
+            showingTournament = false;
+        }
         else if (command == "SECTION") { ++tournamentSection; }
         else if (command == "STAY") { tournamentConfirm = false; tournamentSelection = 0; }
         else if (command.compare(0, 9, "WITHDRAW ") == 0) { tournamentConfirm = true; tournamentSelection = 0; }

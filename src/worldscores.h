@@ -51,6 +51,9 @@ void RecordRun(int track, int level, int timeMs, int shots = 0);
 // still counts up to its last cleared level.
 void RecordLife(int track, int points, int level, int timeMs, int shots = 0);
 
+// Count one single-player game played for the player's lifetime stats.
+void RecordSinglePlayerGame();
+
 // Fetch every board (and send anything pending on the way).
 void RequestBoards();
 

@@ -210,10 +210,12 @@ off with **Online highscores** in the 1-player menu; see the
             var parts = raw.split(" ");
             if (parts.length >= 4) {
               var wk = parts[1].split(","), lf = parts[2].split(","), tr = parts[3].split(",");
+              var sp = +(parts[4] || 0);
               var rk = function (v) { return +v > 0 ? " (#" + v + ")" : ""; };
               setRows([
                 ["This week", wk[0] + " wins" + rk(wk[3]) + " · " + wk[1] + " losses" + rk(wk[4]) + " · " + (+wk[2]).toLocaleString("en-US") + " popped" + rk(wk[5])],
                 ["Lifetime", lf[0] + " wins · " + lf[1] + " losses · " + (+lf[2]).toLocaleString("en-US") + " popped"],
+                ["Solo games", sp.toLocaleString("en-US") + " played"],
                 ["Tournaments", tr[0] + " win" + (+tr[0] === 1 ? "" : "s") + " · " + tr[1] + " runner-up" + (+tr[1] === 1 ? "" : "s") + " (recent 20)"]
               ]);
             }
@@ -238,23 +240,42 @@ off with **Online highscores** in the 1-player menu; see the
     }
     tourHistory.forEach(function (h, i) {
       var li = document.createElement("li");
-      li.className = "pick";
-      li.tabIndex = 0;
-      li.setAttribute("role", "button");
-      function open() {
+      function openFor(who) {
+        if (!who || who === "—") return;
         box.textContent = "";
         var head = document.createElement("div");
         head.className = "dhead";
         span(head, "drank", "#" + h.id);
-        span(head, "dname", h.champion);
+        span(head, "dname", who);
         box.appendChild(head);
         box.hidden = false;
-        lookupPlayer(h.champion, box);
+        lookupPlayer(who, box);
       }
-      li.addEventListener("click", open);
-      li.addEventListener("keydown", function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(); } });
       span(li, "rank" + (i < 3 ? " m" + (i + 1) : ""), "#" + h.id);
-      span(li, "name", h.champion + (h.runnerUp ? " vs " + h.runnerUp : ""));
+      var names = document.createElement("span");
+      names.className = "name";
+      var cBtn = document.createElement("span");
+      cBtn.textContent = h.champion;
+      if (h.champion && h.champion !== "—") {
+        cBtn.classList.add("pick");
+        cBtn.tabIndex = 0;
+        cBtn.setAttribute("role", "button");
+        cBtn.addEventListener("click", function () { openFor(h.champion); });
+        cBtn.addEventListener("keydown", function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openFor(h.champion); } });
+      }
+      names.appendChild(cBtn);
+      if (h.runnerUp) {
+        names.appendChild(document.createTextNode(" vs "));
+        var rBtn = document.createElement("span");
+        rBtn.textContent = h.runnerUp;
+        rBtn.classList.add("pick");
+        rBtn.tabIndex = 0;
+        rBtn.setAttribute("role", "button");
+        rBtn.addEventListener("click", function () { openFor(h.runnerUp); });
+        rBtn.addEventListener("keydown", function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openFor(h.runnerUp); } });
+        names.appendChild(rBtn);
+      }
+      li.appendChild(names);
       span(li, "figs", h.count + " players");
       ol.appendChild(li);
     });

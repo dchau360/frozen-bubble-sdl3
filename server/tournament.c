@@ -198,17 +198,31 @@ static void snapshot(struct tournament *t, int fd) {
     struct entrant *e = self(t, fd);
     int n = snprintf(line, sizeof(line), "TOUR_STATE: %d %d %s %d %d %d %d ",
                      t->id, t->revision, tour_names[t->state], t->owner, e ? e->id : 0, t->stage, t->champion);
-    if (!t->count) n += snprintf(line+n, sizeof(line)-(size_t)n, "-");
-    for (int i = 0; i < t->count; ++i) {
-        e = &t->entrants[i];
-        n += snprintf(line+n, sizeof(line)-(size_t)n, "%s%d,%s,%s,%d", i ? ";" : "", e->id, e->name, entrant_names[e->state], e->ready);
+    if (n < 0 || n >= (int)sizeof(line)) return;
+    if (!t->count) {
+        int wrote = snprintf(line + n, sizeof(line) - (size_t)n, "-");
+        if (wrote > 0 && wrote < (int)(sizeof(line) - (size_t)n)) n += wrote;
     }
-    n += snprintf(line+n, sizeof(line)-(size_t)n, " ");
-    if (!t->matches) n += snprintf(line+n, sizeof(line)-(size_t)n, "-");
-    for (int i = 0; i < t->matches; ++i) {
+    for (int i = 0; i < t->count && n < (int)sizeof(line) - 1; ++i) {
+        e = &t->entrants[i];
+        int wrote = snprintf(line + n, sizeof(line) - (size_t)n, "%s%d,%s,%s,%d", i ? ";" : "", e->id, e->name, entrant_names[e->state], e->ready);
+        if (wrote < 0 || wrote >= (int)(sizeof(line) - (size_t)n)) { line[n] = '\0'; break; }
+        n += wrote;
+    }
+    if (n < (int)sizeof(line) - 1) {
+        int wrote = snprintf(line + n, sizeof(line) - (size_t)n, " ");
+        if (wrote > 0 && wrote < (int)(sizeof(line) - (size_t)n)) n += wrote;
+    }
+    if (!t->matches && n < (int)sizeof(line) - 1) {
+        int wrote = snprintf(line + n, sizeof(line) - (size_t)n, "-");
+        if (wrote > 0 && wrote < (int)(sizeof(line) - (size_t)n)) n += wrote;
+    }
+    for (int i = 0; i < t->matches && n < (int)sizeof(line) - 1; ++i) {
         struct match *m = &t->bracket[i];
         int remaining = m->deadline > clock_now ? (int)(m->deadline-clock_now) : 0;
-        n += snprintf(line+n, sizeof(line)-(size_t)n, "%s%d,%d,%d,%d,%d,%d,%s,%d,%d,%d,%d", i ? ";" : "", m->id, m->stage, m->a, m->b, m->wa, m->wb, match_names[m->state], m->round, m->ready[0], m->ready[1], remaining);
+        int wrote = snprintf(line + n, sizeof(line) - (size_t)n, "%s%d,%d,%d,%d,%d,%d,%s,%d,%d,%d,%d", i ? ";" : "", m->id, m->stage, m->a, m->b, m->wa, m->wb, match_names[m->state], m->round, m->ready[0], m->ready[1], remaining);
+        if (wrote < 0 || wrote >= (int)(sizeof(line) - (size_t)n)) { line[n] = '\0'; break; }
+        n += wrote;
     }
     push(fd, line);
 }
@@ -295,7 +309,7 @@ static void advance(struct tournament *t) {
             t->champion = winner(fin);
             struct entrant *e = entrant(t, t->champion);
             if (e) e->state = CHAMPION;
-            int runner_id = (fin->a == t->champion) ? fin->b : (fin->b == t->champion ? fin->a : 0);
+            int runner_id = t->champion ? ((fin->a == t->champion) ? fin->b : (fin->b == t->champion ? fin->a : 0)) : 0;
             const char *champ_name = e ? e->name : "";
             const char *runner_name = runner_id ? entrant_name(t, runner_id) : "";
             t->state = COMPLETE;
@@ -484,9 +498,12 @@ void tournament_command(int fd, const char *args) {
     }
     if (!strcmp(op, "LIST") && argc == 1) {
         char line[1024] = "TOUR_LIST: "; int n = 11, count = 0;
-        for (int i = 0; i < TOUR_LIMIT; ++i) if (tournaments[i].id) {
+        for (int i = 0; i < TOUR_LIMIT && n < (int)sizeof(line) - 1; ++i) if (tournaments[i].id) {
             struct tournament *t = &tournaments[i]; struct entrant *e = entrant(t,t->owner);
-            n += snprintf(line+n, sizeof(line)-(size_t)n, "%s%d,%s,%d,%s", count++ ? ";" : "", t->id, tour_names[t->state], t->count, e ? e->name : "-");
+            int wrote = snprintf(line+n, sizeof(line)-(size_t)n, "%s%d,%s,%d,%s", count ? ";" : "", t->id, tour_names[t->state], t->count, e ? e->name : "-");
+            if (wrote < 0 || wrote >= (int)(sizeof(line)-(size_t)n)) { line[n] = '\0'; break; }
+            n += wrote;
+            ++count;
         }
         if (!count) strcpy(line+n, "-");
         push(fd,line); reply(fd,"OK"); return;

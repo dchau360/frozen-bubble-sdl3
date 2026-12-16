@@ -122,8 +122,8 @@ void MainMenu::WeeklyPanelRender() {
         text(mine, 18, 329, b.hasMine ? menulist::kGold : menulist::kMuted);
         char life[160];
         if (b.hasLifetime) {
-            snprintf(life, sizeof(life), "Lifetime:  %d wins  ·  %d losses  ·  %d popped",
-                     b.lifeWins, b.lifeLosses, b.lifePopped);
+            snprintf(life, sizeof(life), "Lifetime:  %d wins  ·  %d losses  ·  %d popped  ·  %d solo games",
+                     b.lifeWins, b.lifeLosses, b.lifePopped, b.lifeSpGames);
         } else if (b.hasMine) {
             snprintf(life, sizeof(life), "Lifetime:  %d wins  ·  %d losses  ·  %d popped (this server)",
                      b.myWins, b.myLosses, b.myPopped);
@@ -180,8 +180,8 @@ void MainMenu::WeeklyPanelRender() {
                      ps.weekWins, rk(ps.weekWinsRank).c_str(),
                      ps.weekLosses, rk(ps.weekLossesRank).c_str(),
                      ps.weekPopped, rk(ps.weekPoppedRank).c_str());
-            snprintf(buf2, sizeof(buf2), "Lifetime:  %d wins · %d losses · %d popped",
-                     ps.lifeWins, ps.lifeLosses, ps.lifePopped);
+            snprintf(buf2, sizeof(buf2), "Lifetime:  %d wins · %d losses · %d popped · %d solo",
+                     ps.lifeWins, ps.lifeLosses, ps.lifePopped, ps.spGames);
             snprintf(buf3, sizeof(buf3), "Tournaments (last 20): %d win%s · %d runner-up%s",
                      ps.tourWins, ps.tourWins == 1 ? "" : "s",
                      ps.tourRunnerUps, ps.tourRunnerUps == 1 ? "" : "s");

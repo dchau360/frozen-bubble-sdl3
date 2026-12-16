@@ -31,6 +31,7 @@
 typedef struct {
         int counts[3];    /* indexed by enum weekly_category (this week) */
         int lifetime[3];  /* indexed by enum weekly_category (all-time) */
+        int sp_games;     /* lifetime single-player games played */
         char nick[16];    /* the name this account last played a counted round as */
 } WeeklyLine;
 
@@ -129,9 +130,9 @@ void weekly_init(void)
         f = fopen(file_path, "r");
         if (!f)
                 return;
-        /* Header: "v3 <week_start_day> <last_posted_day>", then one
-         * "<account_id> <nick> <w> <l> <p> <lw> <ll> <lp>" per line.
-         * Also loads v2 (weekly only) by seeding lifetime from counts. */
+        /* Header: "v4 <week_start_day> <last_posted_day>", then one
+         * "<account_id> <nick> <w> <l> <p> <lw> <ll> <lp> <sp>" per line.
+         * Also loads v2 (weekly only) and v3 (weekly + lifetime). */
         if (fgets(buf, sizeof(buf), f)) {
                 long ws, lp;
                 int ver = 0;
@@ -139,22 +140,23 @@ void weekly_init(void)
                         week_start_day = ws;
                         last_posted_day = lp;
                 }
-                if (ver != 2 && ver != 3) {
+                if (ver != 2 && ver != 3 && ver != 4) {
                         fclose(f);
                         l1(OUTPUT_TYPE_INFO, "Weekly stats file is v%d, pre-accounts; starting this week's lines empty", ver);
                         return;
                 }
                 while (fgets(buf, sizeof(buf), f)) {
                         char id[64], nick[64];
-                        int w, l, p, lw = 0, ll = 0, lp_cnt = 0;
-                        int got = sscanf(buf, "%63s %63s %d %d %d %d %d %d", id, nick, &w, &l, &p, &lw, &ll, &lp_cnt);
-                        if (((ver == 3 && got == 8) || (ver == 2 && got == 5)) &&
+                        int w, l, p, lw = 0, ll = 0, lp_cnt = 0, sp = 0;
+                        int got = sscanf(buf, "%63s %63s %d %d %d %d %d %d %d",
+                                         id, nick, &w, &l, &p, &lw, &ll, &lp_cnt, &sp);
+                        if (((ver == 4 && got == 9) || (ver == 3 && got == 8) || (ver == 2 && got == 5)) &&
                             countable(id, nick)) {
                                 WeeklyLine* wl = line_for(id, nick);
                                 wl->counts[WEEKLY_WINS] = w;
                                 wl->counts[WEEKLY_LOSSES] = l;
                                 wl->counts[WEEKLY_POPPED] = p;
-                                if (ver == 3) {
+                                if (ver >= 3) {
                                         wl->lifetime[WEEKLY_WINS] = lw;
                                         wl->lifetime[WEEKLY_LOSSES] = ll;
                                         wl->lifetime[WEEKLY_POPPED] = lp_cnt;
@@ -163,6 +165,7 @@ void weekly_init(void)
                                         wl->lifetime[WEEKLY_LOSSES] = l;
                                         wl->lifetime[WEEKLY_POPPED] = p;
                                 }
+                                if (ver >= 4 && sp > 0) wl->sp_games = sp;
                                 loaded++;
                         }
                 }
@@ -200,6 +203,7 @@ int weekly_merge(const char* from, const char* into)
                         dst->counts[c] += src->counts[c];
                         dst->lifetime[c] += src->lifetime[c];
                 }
+                dst->sp_games += src->sp_games;
         }
         g_hash_table_remove(table, from);
         weekly_save();
@@ -223,13 +227,14 @@ void weekly_save(void)
                 g_free(tmp);
                 return;
         }
-        fprintf(f, "v3 %ld %ld\n", week_start_day, last_posted_day);
+        fprintf(f, "v4 %ld %ld\n", week_start_day, last_posted_day);
         g_hash_table_iter_init(&iter, table);
         while (g_hash_table_iter_next(&iter, &key, &value)) {
                 WeeklyLine* wl = value;
-                fprintf(f, "%s %s %d %d %d %d %d %d\n", (const char*)key, wl->nick,
+                fprintf(f, "%s %s %d %d %d %d %d %d %d\n", (const char*)key, wl->nick,
                         wl->counts[WEEKLY_WINS], wl->counts[WEEKLY_LOSSES], wl->counts[WEEKLY_POPPED],
-                        wl->lifetime[WEEKLY_WINS], wl->lifetime[WEEKLY_LOSSES], wl->lifetime[WEEKLY_POPPED]);
+                        wl->lifetime[WEEKLY_WINS], wl->lifetime[WEEKLY_LOSSES], wl->lifetime[WEEKLY_POPPED],
+                        wl->sp_games);
         }
         if (ferror(f) != 0 || fclose(f) != 0 || rename(tmp, file_path) != 0)
                 l2(OUTPUT_TYPE_ERROR, "Failed to save weekly stats to %s: %s", file_path, strerror(errno));
@@ -274,6 +279,17 @@ void weekly_record_popped(const char* id, const char* nick, int popped)
         wl->lifetime[WEEKLY_POPPED] += popped;
 }
 
+void weekly_record_sp_games(const char* id, const char* nick, int count)
+{
+        WeeklyLine* wl;
+        if (!countable(id, nick) || count <= 0) return;
+        if (count > 100) count = 100;
+        rollover_if_needed();
+        wl = line_for(id, nick);
+        wl->sp_games += count;
+        weekly_save();
+}
+
 /* Competition ranking ("1, 2, 2, 4"): 1 + how many players have strictly
  * more. 0 when nick's own count is 0 -- nobody is ranked for nothing. */
 static int rank_of(enum weekly_category cat, int count)
@@ -313,14 +329,16 @@ void weekly_player_lifetime_csv(const char* id, char* out, size_t outsz)
         rollover_if_needed();
         wl = g_hash_table_lookup(table, id);
         if (!wl) return;
-        if (!wl->lifetime[WEEKLY_WINS] && !wl->lifetime[WEEKLY_LOSSES] && !wl->lifetime[WEEKLY_POPPED]) return;
-        snprintf(out, outsz, "%d,%d,%d",
-                 wl->lifetime[WEEKLY_WINS], wl->lifetime[WEEKLY_LOSSES], wl->lifetime[WEEKLY_POPPED]);
+        if (!wl->lifetime[WEEKLY_WINS] && !wl->lifetime[WEEKLY_LOSSES] && !wl->lifetime[WEEKLY_POPPED] && !wl->sp_games) return;
+        snprintf(out, outsz, "%d,%d,%d,%d",
+                 wl->lifetime[WEEKLY_WINS], wl->lifetime[WEEKLY_LOSSES], wl->lifetime[WEEKLY_POPPED],
+                 wl->sp_games);
 }
 
 int weekly_player_stats_by_tag(const char* query, char* out_nick, size_t out_nick_sz,
                                char* out_tag, size_t out_tag_sz,
-                               int weekly_out[3], int rank_out[3], int life_out[3])
+                               int weekly_out[3], int rank_out[3], int life_out[3],
+                               int* sp_games_out)
 {
         GHashTableIter iter;
         gpointer key, value;
@@ -330,6 +348,7 @@ int weekly_player_stats_by_tag(const char* query, char* out_nick, size_t out_nic
         const WeeklyLine* best_wl = NULL;
         int i;
 
+        if (sp_games_out) *sp_games_out = 0;
         if (!table || !query || !*query) return 0;
         rollover_if_needed();
         hash = strchr(query, '#');
@@ -366,6 +385,7 @@ int weekly_player_stats_by_tag(const char* query, char* out_nick, size_t out_nic
                 if (rank_out) rank_out[i] = rank_of((enum weekly_category)i, best_wl->counts[i]);
                 if (life_out) life_out[i] = best_wl->lifetime[i];
         }
+        if (sp_games_out) *sp_games_out = best_wl->sp_games;
         return 1;
 }
 
@@ -482,7 +502,7 @@ void weekly_tick(time_t now)
                                 wl->counts[WEEKLY_WINS] = 0;
                                 wl->counts[WEEKLY_LOSSES] = 0;
                                 wl->counts[WEEKLY_POPPED] = 0;
-                                if (!wl->lifetime[WEEKLY_WINS] && !wl->lifetime[WEEKLY_LOSSES] && !wl->lifetime[WEEKLY_POPPED])
+                                if (!wl->lifetime[WEEKLY_WINS] && !wl->lifetime[WEEKLY_LOSSES] && !wl->lifetime[WEEKLY_POPPED] && !wl->sp_games)
                                         g_hash_table_iter_remove(&iter);
                         }
                 }

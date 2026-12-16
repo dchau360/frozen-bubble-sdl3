@@ -75,9 +75,11 @@ have their own board: [Highscores](../scores/).
       var parts = raw.split(" ");
       if (parts.length >= 4) {
         var wk = parts[1].split(","), lf = parts[2].split(","), tr = parts[3].split(",");
+        var sp = +(parts[4] || 0);
         var rk = function (v) { return +v > 0 ? " (#" + v + ")" : ""; };
         row("This week", wk[0] + " wins" + rk(wk[3]) + " · " + wk[1] + " losses" + rk(wk[4]) + " · " + (+wk[2]).toLocaleString("en-US") + " popped" + rk(wk[5]));
         row("Lifetime", lf[0] + " wins · " + lf[1] + " losses · " + (+lf[2]).toLocaleString("en-US") + " popped");
+        row("Solo games", sp.toLocaleString("en-US") + " played");
         row("Tournaments", tr[0] + " win" + (+tr[0] === 1 ? "" : "s") + " · " + tr[1] + " runner-up" + (+tr[1] === 1 ? "" : "s") + " (recent 20)");
       }
     }
@@ -156,9 +158,21 @@ have their own board: [Highscores](../scores/).
       var champ = f[3] === "-" ? "—" : f[3];
       var runner = f[4] === "-" ? "" : f[4];
       var li = document.createElement("li");
-      makeClickable(li, champ);
       span(li, "rank" + (i < 3 ? " m" + (i + 1) : ""), "#" + f[0]);
-      span(li, "name", champ + (runner ? " vs " + runner : ""));
+      var names = document.createElement("span");
+      names.className = "name";
+      var cBtn = document.createElement("span");
+      cBtn.textContent = champ;
+      if (champ !== "—") makeClickable(cBtn, champ);
+      names.appendChild(cBtn);
+      if (runner) {
+        names.appendChild(document.createTextNode(" vs "));
+        var rBtn = document.createElement("span");
+        rBtn.textContent = runner;
+        makeClickable(rBtn, runner);
+        names.appendChild(rBtn);
+      }
+      li.appendChild(names);
       span(li, "figs", f[2] + " players");
       ol.appendChild(li);
     });

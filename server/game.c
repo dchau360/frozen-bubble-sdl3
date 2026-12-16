@@ -496,11 +496,31 @@ static void list_games_aux(gpointer data, gpointer user_data)
  * anywhere in a line, and a nick ending in either word followed by ':'
  * would otherwise be misread as that message. */
 #define WEEKLY_LOBBY_TOP_N 10
+static int is_nick_ok(char* nick);
+
+static void spgame_command(int fd, char* args, char* msg_orig)
+{
+        char name[32];
+        int count = 1;
+        const char* id = account_id(fd);
+        if (!id || !*id) {
+                send_line_log(fd, (char*)"NOT_SIGNED_IN", msg_orig);
+                return;
+        }
+        if (!args || sscanf(args, "%31s %d", name, &count) < 1 || !is_nick_ok(name) || count <= 0) {
+                send_line_log(fd, (char*)"INVALID", msg_orig);
+                return;
+        }
+        if (count > 100) count = 100;
+        weekly_record_sp_games(id, name, count);
+        send_line_log(fd, (char*)"OK", msg_orig);
+}
+
 static void playerstats_command(int fd, char* args, char* msg_orig)
 {
         char nick_buf[32] = "", tag_buf[16] = "", bare[32] = "";
         int weekly[3] = {0, 0, 0}, ranks[3] = {0, 0, 0}, life[3] = {0, 0, 0};
-        int tw = 0, tr = 0, found;
+        int tw = 0, tr = 0, sp = 0, found;
         const char* hash;
         char* line;
         if (!args || !*args) {
@@ -517,21 +537,21 @@ static void playerstats_command(int fd, char* args, char* msg_orig)
                 snprintf(bare, sizeof(bare), "%s", args);
         }
         found = weekly_player_stats_by_tag(args, nick_buf, sizeof(nick_buf),
-                                           tag_buf, sizeof(tag_buf), weekly, ranks, life);
+                                           tag_buf, sizeof(tag_buf), weekly, ranks, life, &sp);
         tournament_player_stats(found ? nick_buf : bare, &tw, &tr);
         if (!found && !tw && !tr) {
                 send_line_log(fd, (char*)"-", msg_orig);
                 return;
         }
         if (found) {
-                line = asprintf_("%s#%s %d,%d,%d,%d,%d,%d %d,%d,%d %d,%d",
+                line = asprintf_("%s#%s %d,%d,%d,%d,%d,%d %d,%d,%d %d,%d %d",
                                  nick_buf, tag_buf,
                                  weekly[0], weekly[1], weekly[2],
                                  ranks[0], ranks[1], ranks[2],
                                  life[0], life[1], life[2],
-                                 tw, tr);
+                                 tw, tr, sp);
         } else {
-                line = asprintf_("%s 0,0,0,0,0,0 0,0,0 %d,%d", bare, tw, tr);
+                line = asprintf_("%s 0,0,0,0,0,0 0,0,0 %d,%d 0", bare, tw, tr);
         }
         send_line_log(fd, line, msg_orig);
         free(line);
@@ -1966,6 +1986,9 @@ int process_msg(int fd, char* msg)
                 weekly_command(fd, msg_orig);
         } else if (streq(current_command, "PLAYERSTATS")) {
                 playerstats_command(fd, args, msg_orig);
+        } else if (streq(current_command, "SPGAME")) {
+                if (!rate_limited(fd, RL_HISCORE, msg_orig))
+                        spgame_command(fd, args, msg_orig);
         } else if (streq(current_command, "HISCORE")) {
                 if (!rate_limited(fd, RL_HISCORE, msg_orig))
                         hiscore_command(fd, args, msg_orig);
@@ -2765,7 +2788,7 @@ void game_tournament_retire(int tid, int mid, int round) {
         snprintf(line, sizeof(line), "TOUR_RETURN: %d %d %d", tid, mid, round);
         for (int i = 0; i < g->players_number; ++i) {
                 int fd = g->players_conn[i];
-                if (nick[fd]) {
+                if (fd >= 0 && fd < FB_MAX_FDS && nick[fd]) {
                         send_line_log_push_binary(fd, line, line);
                         remove_prio(fd);
                         if (!g_list_find(open_players, GINT_TO_POINTER(fd))) open_players = g_list_append(open_players, GINT_TO_POINTER(fd));

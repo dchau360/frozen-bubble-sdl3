@@ -835,8 +835,8 @@ void HighscoreManager::RenderPlayerStatsCard() {
                  ps.weekWins, rk(ps.weekWinsRank).c_str(),
                  ps.weekLosses, rk(ps.weekLossesRank).c_str(),
                  ps.weekPopped, rk(ps.weekPoppedRank).c_str());
-        snprintf(buf2, sizeof(buf2), "Lifetime:  %d wins \u00b7 %d losses \u00b7 %d popped",
-                 ps.lifeWins, ps.lifeLosses, ps.lifePopped);
+        snprintf(buf2, sizeof(buf2), "Lifetime:  %d wins \u00b7 %d losses \u00b7 %d popped \u00b7 %d solo",
+                 ps.lifeWins, ps.lifeLosses, ps.lifePopped, ps.spGames);
         snprintf(buf3, sizeof(buf3), "Tournaments (last 20): %d win%s \u00b7 %d runner-up%s",
                  ps.tourWins, ps.tourWins == 1 ? "" : "s",
                  ps.tourRunnerUps, ps.tourRunnerUps == 1 ? "" : "s");
