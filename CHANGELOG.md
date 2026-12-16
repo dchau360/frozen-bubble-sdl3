@@ -1,5 +1,10 @@
 # Changelog
 
+## v2.4.176
+
+- **Redesigned tournament UI.** Full-width **Create Tournament** setup rows with LEFT/RIGHT stepping and dynamic Race target / Time limit rows, a 16-slot visual registration grid with `HOST` badge and readiness counter, two-line match cards with proper bracket tree connectors, centered 4-player brackets, and clickable section tabs for 16-player brackets.
+- **Attack mode label:** renamed **Blockable** to **Cancelable** across in-game menus, help screens, and website guides.
+
 ## v2.4.175
 
 - **Player stats lookup fixes.** `PLAYERSTATS` and tournament history lookups now match nicknames and account tags case-insensitively (fixing entries like `Dchau#bfb2` matching `dchau`).
