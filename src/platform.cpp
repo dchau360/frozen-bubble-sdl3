@@ -44,17 +44,24 @@ std::string g_dataDir;
 #include <sys/stat.h>
 
 void InitDataDir() {
-    // Assets are extracted from the APK to internal storage by AssetExtractor.java.
-    // We read the exact path Java used (FrozenBubbleActivity.sExtractedDataDir) via JNI
-    // to avoid mismatches between /data/data/... and /data/user/0/... on some devices.
+    // Assets are extracted from the APK to internal storage by AssetExtractor.java,
+    // on a thread FrozenBubbleActivity starts in onCreate(). awaitAssets() waits
+    // for it here, on the game's thread, and returns the exact path Java used
+    // (avoiding /data/data/... vs /data/user/0/... mismatches on some devices),
+    // or "" when the extraction failed -- the activity is then already showing
+    // the error and finishing, and main() quits.
     JNIEnv* env = (JNIEnv*)SDL_GetAndroidJNIEnv();
     jobject activity = (jobject)SDL_GetAndroidActivity();
+    bool asked = false;
     if (env && activity) {
         jclass clazz = env->GetObjectClass(activity);
-        jfieldID fid = env->GetStaticFieldID(clazz, "sExtractedDataDir", "Ljava/lang/String;");
-        if (fid) {
-            jstring jstr = (jstring)env->GetStaticObjectField(clazz, fid);
-            if (jstr) {
+        jmethodID mid = env->GetStaticMethodID(clazz, "awaitAssets", "()Ljava/lang/String;");
+        if (mid) {
+            asked = true;
+            jstring jstr = (jstring)env->CallStaticObjectMethod(clazz, mid);
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+            } else if (jstr) {
                 const char* cstr = env->GetStringUTFChars(jstr, nullptr);
                 if (cstr && cstr[0] != '\0') {
                     g_dataDir = std::string(cstr);
@@ -62,16 +69,22 @@ void InitDataDir() {
                 env->ReleaseStringUTFChars(jstr, cstr);
                 env->DeleteLocalRef(jstr);
             }
+        } else if (env->ExceptionCheck()) {
+            env->ExceptionClear();
         }
         env->DeleteLocalRef(clazz);
         env->DeleteLocalRef(activity);
     }
-    // Fallback if JNI read failed
     if (g_dataDir.empty()) {
+        if (asked) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Asset extraction failed");
+            return;  // g_dataDir stays empty: main() quits
+        }
+        // Fallback if the JNI call itself could not be made
         const char* p = SDL_GetAndroidInternalStoragePath();
         g_dataDir = p ? std::string(p) + "/share" : "/data/data/org.frozenbubble/files/share";
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                    "JNI read of sExtractedDataDir failed, using fallback: %s", g_dataDir.c_str());
+                    "JNI call to awaitAssets failed, using fallback: %s", g_dataDir.c_str());
     }
     SDL_Log("Android data dir: %s", g_dataDir.c_str());
 }

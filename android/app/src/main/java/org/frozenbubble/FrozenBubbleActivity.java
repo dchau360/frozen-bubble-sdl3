@@ -47,24 +47,68 @@ public class FrozenBubbleActivity extends SDLActivity {
     private static final int MSG_AD_PRIVACY        = 0x8005;
     private static final int MSG_PREPARE_ADS       = 0x8006;
 
-    /** Extracted asset directory path — read by C++ InitDataDir() via JNI. */
-    public static String sExtractedDataDir = "";
+    /** Extracted asset directory path, set by the asset thread below. */
+    public static volatile String sExtractedDataDir = "";
+
+    /* The first launch after an install or update copies every asset out of
+     * the APK (~30 MB, ~3,400 files). That used to run here in onCreate(), on
+     * the UI thread, before the window existed; on a slow device or right
+     * after a wake from doze it took long enough for Android to report an
+     * ANR ("waited ... for FocusEvent"). It runs on its own thread now, and
+     * the game's thread waits for it in awaitAssets() (called from C++
+     * InitDataDir() before anything is loaded), so the UI thread never
+     * blocks. Started once per process: onDestroy() kills the process, so a
+     * second activity in the same process can only be a recreation. */
+    private static Thread sAssetThread;
+
+    private static synchronized void startAssetDeployment(final FrozenBubbleActivity activity) {
+        if (sAssetThread != null) return;
+        final Context app = activity.getApplicationContext();
+        sAssetThread = new Thread(() -> {
+            try {
+                sExtractedDataDir = AssetExtractor.extractAll(app);
+            } catch (Exception e) {
+                sExtractedDataDir = "";
+                Log.e("FBubble.Assets", "Asset deployment failed; the game will not start", e);
+                activity.runOnUiThread(() -> {
+                    Toast.makeText(app,
+                            "Game assets could not be prepared. Restart or reinstall the app.",
+                            Toast.LENGTH_LONG).show();
+                    activity.finish();
+                });
+            }
+        }, "FBubble.Assets");
+        sAssetThread.start();
+    }
+
+    /**
+     * Called from C++ (InitDataDir) on the SDL thread: waits for the asset
+     * thread and returns the extracted directory, or "" if it failed.
+     */
+    public static String awaitAssets() {
+        Thread t;
+        synchronized (FrozenBubbleActivity.class) {
+            t = sAssetThread;
+        }
+        if (t != null) {
+            boolean interrupted = false;
+            while (t.isAlive()) {
+                try {
+                    t.join();
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+        return sExtractedDataDir;
+    }
 
     private BillingManager mBillingManager;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        try {
-            sExtractedDataDir = AssetExtractor.extractAll(this);
-        } catch (Exception e) {
-            sExtractedDataDir = "";
-            Log.e("FBubble.Assets", "Asset deployment failed; SDL will not start", e);
-            Toast.makeText(this,
-                    "Game assets could not be prepared. Restart or reinstall the app.",
-                    Toast.LENGTH_LONG).show();
-            finish();
-            return;
-        }
+        startAssetDeployment(this);
 
         super.onCreate(savedInstanceState);
 

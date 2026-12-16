@@ -29,7 +29,8 @@ import java.io.InputStream;
 public class AssetExtractor {
     /**
      * Extracts all APK assets to getFilesDir()/share/ if not already done.
-     * Must be called before SDL starts (before super.onCreate in SDLActivity).
+     * Slow on a first launch: FrozenBubbleActivity runs it on its own thread,
+     * never the UI thread, and the game waits for it in awaitAssets().
      *
      * @return absolute path to the extracted share/ directory
      */

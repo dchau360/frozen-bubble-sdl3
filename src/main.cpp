@@ -31,6 +31,10 @@
 
 int main(int, char **) {
     InitDataDir();
+#ifdef __ANDROID__
+    // The activity's asset thread failed; it is showing why and finishing.
+    if (g_dataDir.empty()) return 1;
+#endif
     FrozenBubble *frozenBubble = FrozenBubble::Instance();
     return frozenBubble->RunForEver();
 }
