@@ -744,12 +744,21 @@ jobs:
             rm -f "$f.new"
             head -3 "$f"
           done
-          pacman -Sy --needed --noconfirm \
-            mingw-w64-x86_64-gcc \
-            mingw-w64-x86_64-cmake \
-            mingw-w64-x86_64-ninja \
-            mingw-w64-x86_64-glib2 \
-            mingw-w64-x86_64-ntldd
+          # A download that stalls (curl's "Operation too slow") fails the
+          # whole transaction rather than moving to the next mirror: v2.4.172's
+          # tag build lost its Windows installer to one .sig file. What did
+          # download stays in pacman's cache, so a retry fetches only the rest.
+          for attempt in 1 2 3; do
+            pacman -Sy --needed --noconfirm \
+              mingw-w64-x86_64-gcc \
+              mingw-w64-x86_64-cmake \
+              mingw-w64-x86_64-ninja \
+              mingw-w64-x86_64-glib2 \
+              mingw-w64-x86_64-ntldd && break
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            echo "pacman failed (attempt $attempt of 3); retrying in 30s"
+            sleep 30
+          done
 
       - name: Determine package version
         id: package_version
