@@ -166,13 +166,8 @@ off with **Online highscores** in the 1-player menu; see the
     row("Set", e.day ? new Date(e.day * 86400000).toLocaleDateString("en-US",
       { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }) + " (UTC)" : "");
     box.appendChild(dl);
-    var statsBtn = document.createElement("button");
-    statsBtn.type = "button";
-    statsBtn.textContent = "View player lifetime stats";
-    statsBtn.style.marginTop = "8px";
-    statsBtn.addEventListener("click", function (ev) { ev.stopPropagation(); lookupPlayer(e.name, box); });
-    box.appendChild(statsBtn);
     box.hidden = false;
+    lookupPlayer(e.name, box);
   }
   function lookupPlayer(name, targetBox) {
     if (!name || name === "—") return;
