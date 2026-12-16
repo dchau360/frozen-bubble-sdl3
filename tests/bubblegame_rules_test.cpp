@@ -1785,7 +1785,7 @@ int main() {
 
         CHECK(std::string(AttackModeName(AttackMode::On)) == "ON");
         CHECK(std::string(AttackModeName(AttackMode::Off)) == "OFF");
-        CHECK(std::string(AttackModeName(AttackMode::Canceling)) == "Blockable");
+        CHECK(std::string(AttackModeName(AttackMode::Canceling)) == "Cancelable");
     }
 
     // Single-player score must reset to 0 on death, not carry into the

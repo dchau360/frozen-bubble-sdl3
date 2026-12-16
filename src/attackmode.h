@@ -42,16 +42,16 @@ enum class AttackMode : int {
     Canceling = 2,
 };
 
-// Displayed as "Blockable" -- the internal enumerator/function names below
+// Displayed as "Cancelable" -- the internal enumerator/function names below
 // (Canceling, MalusCancelled, MALUSCANCEL) stay as-is; only the player-facing
 // label changed, so nothing about the wire format or the C++ API needed to move.
 inline const char* AttackModeName(AttackMode m) {
     return m == AttackMode::Off ? "OFF"
-         : m == AttackMode::Canceling ? "Blockable"
+         : m == AttackMode::Canceling ? "Cancelable"
          : "ON";
 }
 
-// Left/Right on the setting steps On -> Blockable -> Off -> On. Off sits last so
+// Left/Right on the setting steps On -> Cancelable -> Off -> On. Off sits last so
 // the two modes that actually send attacks are adjacent.
 inline AttackMode NextAttackMode(AttackMode m) {
     return m == AttackMode::On ? AttackMode::Canceling

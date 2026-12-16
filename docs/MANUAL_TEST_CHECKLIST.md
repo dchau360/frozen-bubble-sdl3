@@ -47,7 +47,7 @@ None of these procedures was executed during the automated remediation work.
 - [ ] **Race/Timed elimination and attack-bubble inheritance:** confirm an
   eliminated player stays out for the rest of a Race/Timed round while
   everyone else keeps playing, and that the room's Attack bubbles setting
-  (On/Off/Blockable) carries into Race and Timed unchanged rather than being
+  (On/Off/Cancelable) carries into Race and Timed unchanged rather than being
   forced off the way Clear Mode forces it.
 - [ ] **Simultaneous local loss draw:** arrange for the final surviving local
   players to cross the danger line in the same frame. Confirm the round is

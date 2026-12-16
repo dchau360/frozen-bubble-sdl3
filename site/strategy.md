@@ -88,7 +88,7 @@ Against other players the same skills apply, with a few more on top:
 - **Mind the new rows.** In multiplayer a new row is added to the top of every
   board after a set number of shots, twelve by default, so a board that is
   already deep gets dangerous fast.
-- **Blockable attacks.** In rooms set to *Blockable*, your own pops first pay
+- **Cancelable attacks.** In rooms set to *Cancelable*, your own pops first pay
   off attacks still queued against you. When a big wave is coming, a quick pop
   can cancel it before it lands.
 - **Pick your target.** In bigger rooms you can aim your attacks at one

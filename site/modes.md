@@ -57,7 +57,7 @@ online with up to twenty. The host picks one of four modes:
 Any mode can be played in **teams** of up to five sides. Teammates share a
 round win, attacks never hit your own team, and in Timed mode a team's pops
 are added together. The host also chooses how many round wins take the match,
-the attack setting (On, Blockable or Off), whether chain reactions are on, and,
+the attack setting (On, Cancelable or Off), whether chain reactions are on, and,
 per player, the number of colours, how often new rows drop and whether the aim
 guide is shown. The [multiplayer guide](../multiplayer/) explains each of
 these.
