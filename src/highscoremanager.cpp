@@ -751,7 +751,9 @@ void HighscoreManager::RenderScoreScreen() {
         }
         if (!awaitKeyType && rowSelect) {
             menulist::DrawFooterHint(rend, trackLabelText,
-                                     "ARROWS: PICK A SCORE   SPACE / Y, ENTER OR ESC / B: DONE");
+                                     viewWorld && !viewTournaments
+                                         ? "ARROWS: PICK   P / TAP STRIP: STATS   ESC / B: DONE"
+                                         : "ARROWS: PICK A SCORE   SPACE / Y, ENTER OR ESC / B: DONE");
         } else if (!awaitKeyType) {
             const char* hint = !worldscores::Available()
                 ? "LEFT/RIGHT: KEYBOARD / MOUSE / BOTH   SPACE / Y: DETAILS   ESC: BACK"
@@ -1233,6 +1235,12 @@ void HighscoreManager::DrawDetailsStrip(const SDL_Rect& box, const std::string& 
     if (!country.empty()) x += DrawChip(rend, trackLabelText, country.c_str(), kCountryChipFill, x, y1 + 2) + 6;
     put(line1, x, y1, 13, TTF_STYLE_BOLD, menulist::kGold);
     if (twoLines) put(line2, box.x + 8, box.y + 28, 13, TTF_STYLE_NORMAL, menulist::kText);
+    if (viewWorld && !viewTournaments && worldscores::Available()) {
+        SDL_FRect sbtn{static_cast<float>(box.x + box.w - 68), static_cast<float>(box.y + 6), 60.f, 20.f};
+        menulist::SetDrawColor(rend, menulist::kButtonFocus, 255);
+        SDL_RenderFillRect(rend, &sbtn);
+        put("Stats", box.x + box.w - 56, box.y + 8, 12, TTF_STYLE_BOLD, menulist::kGold);
+    }
 }
 
 bool HighscoreManager::HasWorldButton(int b) const {
