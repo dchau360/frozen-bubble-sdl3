@@ -1,5 +1,10 @@
 # Changelog
 
+## v2.4.175
+
+- **Player stats lookup fixes.** `PLAYERSTATS` and tournament history lookups now match nicknames and account tags case-insensitively (fixing entries like `Dchau#bfb2` matching `dchau`).
+- **High Scores Stats button & web auto-expand.** Added a visible **Stats** button on the in-game **High Scores** `POINTS`/`LEVEL` details strip, and clicking a score row on `/scores/` now automatically expands player lifetime stats without an extra click.
+
 ## v2.4.174
 
 - **Tournament history & Discord alerts.** The server keeps the latest 20 completed tournaments (champion, runner-up and player count), shown on **High Scores** (`TOURNAMENTS`), **Rankings & Stats**, the **Tournament** screen, and `/scores/` and `/weekly/` on the web. Discord now posts tournament progress, disputes and results (with runner-up).
