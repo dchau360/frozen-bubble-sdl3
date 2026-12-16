@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.4.174
+
+- **Tournament history & Discord alerts.** The server keeps the latest 20 completed tournaments (champion, runner-up and player count), shown on **High Scores** (`TOURNAMENTS`), **Rankings & Stats**, the **Tournament** screen, and `/scores/` and `/weekly/` on the web. Discord now posts tournament progress, disputes and results (with runner-up).
+- **Lifetime stats & solo games played.** **Rankings & Stats** now keeps lifetime round wins, losses, bubbles popped and single-player games played across weekly rollovers.
+- **Clickable player stats.** Click or tap any player on **Rankings & Stats**, **High Scores** (`TOURNAMENTS` or a selected world row), or the `/weekly/` and `/scores/` web pages to view their weekly, lifetime, solo-games and tournament stats.
+- **Battle Royale spectating & tournament fixes.** Dynamic corner-slot spillover for finalists, pinned-board border with tap/key pinning, clearing `sendMalusToOne` on loss, safer server formatting and bounds checks, fixed double-forfeit runner-up, cleaner tournament browse layout, and `WATCH 0` on close.
+- **Android first-launch fix & highscore metadata.** Assets extract off the UI thread on first launch, and online highscores record game version and OS version.
+
 ## v2.4.173
 
 - **Same game speed at any frame rate.** The hurry timer, the danger warning, how long bots think and explosions now run on real time, so a slow or fast screen no longer changes them.
