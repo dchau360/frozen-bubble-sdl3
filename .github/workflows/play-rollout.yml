@@ -1,0 +1,65 @@
+name: Roll out Play draft
+
+# Run by hand once a tag's build has uploaded its .aab to Google Play's
+# production track as a draft (build.yml's deploy-play-store). It turns that
+# draft into a 100% rollout and commits the edit, which sends it for Google's
+# review -- the same thing as Edit release -> rollout 100% -> Send changes for
+# review in the Play Console. Same service account secret as the upload.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: "versionCode of the draft to roll out (blank = the only draft)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  rollout:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install the Play API client
+        run: pip install --quiet google-api-python-client google-auth
+
+      - name: Roll out the draft
+        env:
+          PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, sys
+          from google.oauth2 import service_account
+          from googleapiclient.discovery import build
+
+          pkg = "org.frozenbubble"
+          creds = service_account.Credentials.from_service_account_info(
+              json.loads(os.environ["PLAY_JSON"]),
+              scopes=["https://www.googleapis.com/auth/androidpublisher"])
+          edits = build("androidpublisher", "v3", credentials=creds,
+                        cache_discovery=False).edits()
+          edit = edits.insert(packageName=pkg, body={}).execute()["id"]
+          track = edits.tracks().get(packageName=pkg, editId=edit,
+                                     track="production").execute()
+          want = os.environ.get("VERSION_CODE", "").strip()
+          drafts = [r for r in track.get("releases", [])
+                    if r.get("status") == "draft"
+                    and (not want or want in r.get("versionCodes", []))]
+          if len(drafts) != 1:
+              print(f"Expected one matching draft, found {len(drafts)}:",
+                    json.dumps(track.get("releases", []), indent=1))
+              sys.exit(1)
+          release = drafts[0]
+          print("Rolling out", release.get("name"), release.get("versionCodes"))
+          release["status"] = "completed"
+          release.pop("userFraction", None)
+          # Only the release being rolled out: a completed release replaces
+          # whatever was live before it.
+          track["releases"] = [release]
+          edits.tracks().update(packageName=pkg, editId=edit,
+                                track="production", body=track).execute()
+          edits.commit(packageName=pkg, editId=edit).execute()
+          print("Committed: sent for review, 100% rollout once approved.")
+          EOF
