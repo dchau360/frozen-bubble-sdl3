@@ -71,6 +71,10 @@ void MainMenu::TournamentPanelRender() {
         SDL_FRect r = ToFRect(*panelText.Coords());
         SDL_RenderTexture(rend, panelText.Texture(), nullptr, &r);
     };
+    auto textRight = [&](const std::string& label, int right, int y, SDL_Color color = menulist::kText) {
+        panelText.UpdateText(rend, label.c_str(), 0);
+        text(label, right - panelText.Coords()->w, y, color);
+    };
     const auto* s = net->tournaments.Find(tournamentViewId);
     // A create/join response brings its participant to the newly received view.
     if (!tournamentViewId && net->tournaments.ActiveId()) {
@@ -80,25 +84,54 @@ void MainMenu::TournamentPanelRender() {
     tournamentButtons.clear();
     text(tournamentConfiguring ? "CREATE TOURNAMENT" : tournamentShowingHistory ? "RECENT TOURNAMENT RESULTS" : s ? "TOURNAMENT #" + std::to_string(s->id) : "ONLINE TOURNAMENTS",
          menulist::kBackBtn.x + menulist::kBackBtn.w + 12, 14, menulist::kGold);
+
+    // Per-button explicit rectangles built alongside tournamentButtons so every
+    // screen gets its own tailored layout instead of cramming into one bottom bar.
+    std::vector<SDL_Rect> btnRects;
+    std::vector<std::string> btnRightLabels;
+    auto pushBtn = [&](const std::string& label, const std::string& cmd, const SDL_Rect& rect,
+                       const std::string& rightLabel = "") {
+        tournamentButtons.push_back({label, cmd});
+        btnRects.push_back(rect);
+        btnRightLabels.push_back(rightLabel);
+    };
+
     if (tournamentConfiguring) {
-        text("Choose a ruleset -- locked in for every match once created", 18, 45);
-        char modeText[48], malusText[48], chainText[48], aimText[48], colorsText[48];
-        snprintf(modeText, sizeof(modeText), "Game mode: %s", GameModeName(netGameMode));
-        snprintf(malusText, sizeof(malusText), "Attack bubbles: %s", AttackModeName(netAttackMode));
-        snprintf(chainText, sizeof(chainText), "Chain reaction: %s", chainReactionEnabled ? "ON" : "OFF");
-        snprintf(aimText, sizeof(aimText), "Aim guide: %s", tournamentAimGuide ? "ON" : "OFF");
-        snprintf(colorsText, sizeof(colorsText), "Colors: %d", tournamentColors);
-        tournamentButtons.push_back({modeText, "CFG_MODE"});
-        tournamentButtons.push_back({malusText, "CFG_ATTACK"});
-        tournamentButtons.push_back({chainText, "CFG_CHAIN"});
-        tournamentButtons.push_back({aimText, "CFG_AIM"});
-        tournamentButtons.push_back({colorsText, "CFG_COLORS"});
-        tournamentButtons.push_back({"Create tournament", "CFG_CONFIRM"});
-        tournamentButtons.push_back({"Back", "CFG_BACK"});
+        text("Choose a ruleset — locked in for every match once created", 28, 45, menulist::kMuted);
+        struct SettingRow { std::string label, value, cmd; };
+        std::vector<SettingRow> rows;
+        rows.push_back({"Game mode", GameModeName(netGameMode), "CFG_MODE"});
+        if (netGameMode == GameMode::Race) {
+            rows.push_back({"Race target", std::to_string(RaceTargetAt(netRaceTargetIndex)) + " bubbles", "CFG_MODE_VAL"});
+        } else if (netGameMode == GameMode::Timed) {
+            const int secs = TimedSecondsAt(netTimedSecondsIndex);
+            char tbuf[32];
+            snprintf(tbuf, sizeof(tbuf), "%d:%02d", secs / 60, secs % 60);
+            rows.push_back({"Time limit", tbuf, "CFG_MODE_VAL"});
+        }
+        rows.push_back({"Attack bubbles", AttackModeName(netAttackMode), "CFG_ATTACK"});
+        rows.push_back({"Chain reaction", chainReactionEnabled ? "ON" : "OFF", "CFG_CHAIN"});
+        rows.push_back({"Aim guide", tournamentAimGuide ? "ON" : "OFF", "CFG_AIM"});
+        rows.push_back({"Bubble colors", std::to_string(tournamentColors), "CFG_COLORS"});
+
+        const int rowY0 = 76;
+        const int rowStep = 40;
+        for (size_t i = 0; i < rows.size(); ++i) {
+            pushBtn(rows[i].label, rows[i].cmd, {28, rowY0 + static_cast<int>(i) * rowStep, 584, 34},
+                    "<  " + rows[i].value + "  >");
+        }
+        text("Single elimination · 4–16 human players · First to 2 wins per match", 28, 356, menulist::kMuted);
+        pushBtn("Create tournament", "CFG_CONFIRM", {28, 394, 210, 28});
+        pushBtn("Back", "CFG_BACK", {252, 394, 146, 28});
     } else if (tournamentShowingHistory) {
-        text("Latest 20 completed tournaments · Winner & players", 18, 45);
+        text("Latest 20 completed tournaments · Winner & players", 18, 45, menulist::kMuted);
         if (net->tournaments.history.empty()) {
-            text("No completed tournaments yet.", 18, 96, menulist::kMuted);
+            menulist::SetDrawColor(rend, menulist::kRowStripe, 255);
+            SDL_FRect emptyBox{18.f, 84.f, 604.f, 84.f};
+            SDL_RenderFillRect(rend, &emptyBox);
+            menulist::SetDrawColor(rend, menulist::kRowRim, 255);
+            SDL_RenderRect(rend, &emptyBox);
+            text("No completed tournaments yet.", 36, 116, menulist::kMuted);
         } else {
             const size_t shown = std::min<size_t>(net->tournaments.history.size(), 20);
             for (size_t i = 0; i < shown; ++i) {
@@ -110,24 +143,42 @@ void MainMenu::TournamentPanelRender() {
                 menulist::SetDrawColor(rend, row % 2 ? menulist::kRowStripe : menulist::kDialogFill, 255);
                 SDL_FRect r{static_cast<float>(x), static_cast<float>(y), 296.0f, 27.0f};
                 SDL_RenderFillRect(rend, &r);
-                menulist::SetDrawColor(rend, menulist::kRowRim, 255);
+                menulist::SetDrawColor(rend, i == 0 ? menulist::kGold : menulist::kRowRim, 255);
                 SDL_RenderRect(rend, &r);
                 std::string label = "#" + std::to_string(h.id) + " " + (h.champion.empty() ? "—" : h.champion);
                 if (!h.runnerUp.empty()) label += " vs " + h.runnerUp;
-                label += " · " + std::to_string(h.count) + "p";
                 text(label, x + 7, y + 4, i == 0 ? menulist::kGold : menulist::kText);
+                textRight(std::to_string(h.count) + "p", x + 289, y + 4, menulist::kMuted);
             }
         }
-        tournamentButtons.push_back({"Refresh", "HISTORY"});
-        tournamentButtons.push_back({"Back", "HIST_BACK"});
+        pushBtn("Refresh", "HISTORY", {18, 396, 146, 26});
+        pushBtn("Back", "HIST_BACK", {171, 396, 146, 26});
     } else if (!s) {
-        text("Single elimination · 4–16 players · First to 2 wins", 18, 45);
-        for (const auto& item : net->tournaments.list)
-            tournamentButtons.push_back({item.owner + " · " + std::to_string(item.count) + " · " + item.state, "VIEW " + std::to_string(item.id)});
-        tournamentButtons.push_back({"Create tournament", "CONFIGURE"});
-        tournamentButtons.push_back({"Recent results", "SHOW_HISTORY"});
-        tournamentButtons.push_back({"Refresh", "LIST"});
-        tournamentButtons.push_back({"Back to lobby", "CLOSE"});
+        text("Single elimination · 4–16 players · First to 2 wins", 18, 45, menulist::kMuted);
+        if (net->tournaments.list.empty()) {
+            menulist::SetDrawColor(rend, menulist::kRowStripe, 255);
+            SDL_FRect emptyBox{18.f, 84.f, 604.f, 110.f};
+            SDL_RenderFillRect(rend, &emptyBox);
+            menulist::SetDrawColor(rend, menulist::kRowRim, 255);
+            SDL_RenderRect(rend, &emptyBox);
+            text("No active tournaments right now.", 36, 114, menulist::kText);
+            text("Select Create tournament below to open a 4–16 player bracket.", 36, 144, menulist::kMuted);
+        } else {
+            for (size_t i = 0; i < net->tournaments.list.size(); ++i) {
+                const auto& item = net->tournaments.list[i];
+                const std::string badge = item.state == "registration" ? "OPEN"
+                                        : item.state == "running" ? "LIVE"
+                                        : item.state == "complete" ? "DONE" : "CANCELLED";
+                pushBtn("#" + std::to_string(item.id) + "  " + item.owner + "'s tournament",
+                        "VIEW " + std::to_string(item.id),
+                        {18, 78 + static_cast<int>(i) * 36, 604, 31},
+                        std::to_string(item.count) + " / 16  ·  " + badge);
+            }
+        }
+        pushBtn("Create tournament", "CONFIGURE", {18, 396, 146, 26});
+        pushBtn("Recent results", "SHOW_HISTORY", {171, 396, 146, 26});
+        pushBtn("Refresh", "LIST", {324, 396, 146, 26});
+        pushBtn("Back to lobby", "CLOSE", {477, 396, 146, 26});
     } else {
         std::string status = s->state;
         if (s->champion) status = "Champion: " + s->Name(s->champion);
@@ -139,105 +190,166 @@ void MainMenu::TournamentPanelRender() {
             if (remaining) status += " · " + std::to_string(remaining) + "s";
             if (mine->state == "disputed") status += " · Awaiting operator";
         } else if (s->state == "running") status = "Following bracket · Waiting for this stage";
+        else if (s->state == "registration") {
+            const int n = static_cast<int>(s->entrants.size());
+            if (n < 4) {
+                status = std::to_string(n) + " / 16 players · Need " + std::to_string(4 - n) + " more to start";
+            } else {
+                const int slots = n <= 4 ? 4 : n <= 8 ? 8 : 16;
+                status = std::to_string(n) + " / 16 players · " + std::to_string(slots) + "-player bracket ready";
+            }
+        }
         text(status, 18, 45, menulist::kGold);
         if (s->state == "registration") {
-            text(std::to_string(s->entrants.size()) + " / 16 entrants · Minimum 4 · Organizer starts when ready", 18, 74);
-            for (size_t i = 0; i < s->entrants.size(); ++i) {
-                const auto& e = s->entrants[i];
-                text(e.nick + (e.id == s->owner ? " (organizer)" : ""),
-                     22 + static_cast<int>(i / 8) * 308, 105 + static_cast<int>(i % 8) * 27,
-                     e.id == s->self ? menulist::kGold : menulist::kText);
+            text("Seated entrants (organizer starts when ready)", 18, 74, menulist::kMuted);
+            for (int i = 0; i < 16; ++i) {
+                const int col = i / 8;
+                const int row = i % 8;
+                const int x = 18 + col * 308;
+                const int y = 100 + row * 30;
+                const bool filled = i < static_cast<int>(s->entrants.size());
+                const bool isSelf = filled && s->entrants[i].id == s->self;
+                menulist::SetDrawColor(rend, isSelf ? menulist::kRowMine
+                                            : filled ? menulist::kRowStripe
+                                            : menulist::kDialogFill, 255);
+                SDL_FRect slot{static_cast<float>(x), static_cast<float>(y), 296.f, 26.f};
+                SDL_RenderFillRect(rend, &slot);
+                menulist::SetDrawColor(rend, isSelf ? menulist::kGold : menulist::kRowRim, filled ? 255 : 120);
+                SDL_RenderRect(rend, &slot);
+                const std::string idx = std::to_string(i + 1) + ".";
+                if (filled) {
+                    const auto& e = s->entrants[i];
+                    text(idx + " " + e.nick, x + 8, y + 4, isSelf ? menulist::kGold : menulist::kText);
+                    if (e.id == s->owner) textRight("HOST", x + 288, y + 4, menulist::kGold);
+                } else {
+                    text(idx + " Open slot", x + 8, y + 4, menulist::kMuted);
+                }
             }
+            text("Ruleset locked in by organizer · First to 2 wins · Leaving forfeits", 18, 354, menulist::kMuted);
         } else {
             auto card = [&](const TournamentMatch& m, int x, int y, int w) {
                 const bool mine = s->self && (m.a == s->self || m.b == s->self);
                 menulist::SetDrawColor(rend, mine ? menulist::kRowMine : menulist::kRowStripe, 255);
-                SDL_FRect r{static_cast<float>(x), static_cast<float>(y), static_cast<float>(w), 61};
+                SDL_FRect r{static_cast<float>(x), static_cast<float>(y), static_cast<float>(w), 62.f};
                 SDL_RenderFillRect(rend, &r);
                 menulist::SetDrawColor(rend, mine ? menulist::kGold : menulist::kRowRim, 255);
                 SDL_RenderRect(rend, &r);
-                text(s->Name(m.a) + " " + std::to_string(m.winsA) + " : " + std::to_string(m.winsB) + " " + s->Name(m.b), x + 7, y + 5, mine ? menulist::kGold : menulist::kText);
-                text("#" + std::to_string(m.id) + " · " + m.state, x + 7, y + 29, menulist::kMuted);
+                // Divider between the two player rows and the compact status footer.
+                menulist::SetDrawColor(rend, menulist::kRowRim, 140);
+                SDL_RenderLine(rend, static_cast<float>(x + 4), static_cast<float>(y + 42),
+                               static_cast<float>(x + w - 4), static_cast<float>(y + 42));
+                const bool aWon = m.winsA == 2;
+                const bool bWon = m.winsB == 2;
+                const SDL_Color colA = (aWon || (s->self && m.a == s->self)) ? menulist::kGold : menulist::kText;
+                const SDL_Color colB = (bWon || (s->self && m.b == s->self)) ? menulist::kGold : menulist::kText;
+                text(s->Name(m.a), x + 7, y + 3, colA);
+                textRight(std::to_string(m.winsA), x + w - 8, y + 3, colA);
+                text(s->Name(m.b), x + 7, y + 22, colB);
+                textRight(std::to_string(m.winsB), x + w - 8, y + 22, colB);
+                text("#" + std::to_string(m.id) + " · " + m.state, x + 7, y + 44, menulist::kMuted);
             };
             if (s->matches.size() <= 7) {
-                // 4-slot brackets (3 matches: Semifinals, Final) and 8-slot
-                // brackets (7 matches: Quarterfinals, Semifinals, Final)
-                // share this compact column layout; only the number of
-                // stages and each stage's opening match count differ, both
-                // derived from matches.size() (== slots-1) rather than
-                // assuming 8 slots outright.
                 const int numStages = s->matches.size() == 3 ? 2 : 3;
                 const char* labels3[] = {"Quarterfinals", "Semifinals", "Final"};
                 const char* labels2[] = {"Semifinals", "Final"};
                 const char* const* labels = numStages == 3 ? labels3 : labels2;
+                const int colW = numStages == 2 ? 240 : 196;
+                const int colX0 = numStages == 2 ? 58 : 12;
+                const int colStep = numStages == 2 ? 284 : 209;
                 for (int stage = 0; stage < numStages; ++stage) {
-                    text(labels[stage], 18 + stage * 207, 81, menulist::kMuted);
+                    const int cx = colX0 + stage * colStep;
+                    text(labels[stage], cx + 4, 80, menulist::kMuted);
                     int row = 0, count = (static_cast<int>(s->matches.size()) + 1) / 2 >> stage;
+                    std::vector<int> midYs;
                     for (const auto& m : s->matches) if (m.stage == stage) {
-                        const int y = 108 + (row++ * 2 + 1) * 264 / (count * 2) - 30;
-                        card(m, 12 + stage * 207, y, 198);
-                        if (stage < numStages - 1) {
-                            menulist::SetDrawColor(rend, menulist::kRowEdge, 255);
-                            SDL_RenderLine(rend, 210 + stage * 207, y + 30, 219 + stage * 207, y + 30);
+                        const int y = 108 + (row++ * 2 + 1) * 264 / (count * 2) - 31;
+                        card(m, cx, y, colW);
+                        midYs.push_back(y + 31);
+                    }
+                    // Draw proper tree connectors from pairs of matches to the next stage.
+                    if (stage < numStages - 1) {
+                        menulist::SetDrawColor(rend, menulist::kRowEdge, 255);
+                        const float xOut = static_cast<float>(cx + colW);
+                        const float xNext = static_cast<float>(colX0 + (stage + 1) * colStep);
+                        const float xMid = (xOut + xNext) * 0.5f;
+                        for (size_t k = 0; k + 1 < midYs.size(); k += 2) {
+                            const float y1 = static_cast<float>(midYs[k]);
+                            const float y2 = static_cast<float>(midYs[k + 1]);
+                            const float ym = (y1 + y2) * 0.5f;
+                            SDL_RenderLine(rend, xOut, y1, xMid, y1);
+                            SDL_RenderLine(rend, xOut, y2, xMid, y2);
+                            SDL_RenderLine(rend, xMid, y1, xMid, y2);
+                            SDL_RenderLine(rend, xMid, ym, xNext, ym);
                         }
                     }
                 }
             } else {
-                // Five sections preserve readable names on the 640×480 canvas.
+                // 16-player bracket: clickable section tabs across the top + 2x2 match cards.
                 const int section = tournamentSection % 5;
                 const int stage = section < 2 ? 0 : section - 1;
                 const int start = section == 1 ? 4 : 0;
-                const char* labels[] = {"Round of 16 · Matches 1–4", "Round of 16 · Matches 5–8", "Quarterfinals", "Semifinals", "Final"};
-                text(labels[section], 18, 81, menulist::kMuted);
+                const char* tabLabels[] = {"R16 1–4", "R16 5–8", "Quarterfinals", "Semifinals", "Final"};
+                for (int t = 0; t < 5; ++t) {
+                    const int tx = 18 + t * 122;
+                    pushBtn(tabLabels[t], "SECTION_" + std::to_string(t), {tx, 76, 116, 24});
+                }
                 int index = 0, row = 0;
                 for (const auto& m : s->matches) if (m.stage == stage) {
                     if (index++ < start || row >= 4) continue;
-                    card(m, 18 + (row % 2) * 306, 122 + (row / 2) * 109, 291);
-                    if (stage > 0) text("Winners advance from the previous section", 18, 350, menulist::kMuted);
+                    card(m, 18 + (row % 2) * 306, 118 + (row / 2) * 108, 291);
                     ++row;
                 }
+                if (stage > 0) text("Winners advance from the previous round", 18, 350, menulist::kMuted);
             }
         }
-        if (s->state == "registration") {
-            text("Ruleset locked in by organizer", 18, 338, menulist::kMuted);
-            text("Mouse/touch on · Leaving or disconnecting forfeits", 18, 362, menulist::kMuted);
+        auto actions = TournamentActions(s, net->tournaments.ActiveId() && net->tournaments.ActiveId() != s->id);
+        for (size_t i = 0; i < actions.size(); ++i) {
+            pushBtn(actions[i].label, actions[i].command,
+                    {18 + static_cast<int>(i % 4) * 153, 396 + static_cast<int>(i / 4) * 29, 146, 26});
         }
-        tournamentButtons = TournamentActions(s, net->tournaments.ActiveId() && net->tournaments.ActiveId() != s->id);
     }
     if (tournamentConfirm) {
-        menulist::SetDrawColor(rend, menulist::kDialogFill, 255);
-        SDL_FRect overlay{8, 90, 624, 354}; SDL_RenderFillRect(rend, &overlay);
-        text("Withdraw from this tournament?", 100, 180, menulist::kGold);
-        text("An active match will be forfeited.", 100, 214);
-        tournamentButtons = {{"Stay", "STAY"}, {"Withdraw", "LEAVE " + std::to_string(tournamentViewId)}};
+        menulist::SetDrawColor(rend, menulist::kDialogFill, 245);
+        SDL_FRect overlay{90.f, 130.f, 460.f, 180.f};
+        SDL_RenderFillRect(rend, &overlay);
+        menulist::SetDrawColor(rend, menulist::kGold, 255);
+        SDL_RenderRect(rend, &overlay);
+        text("Withdraw from this tournament?", 130, 164, menulist::kGold);
+        text("An active match will be forfeited.", 130, 198);
+        tournamentButtons.clear();
+        btnRects.clear();
+        btnRightLabels.clear();
+        pushBtn("Stay", "STAY", {150, 256, 150, 28});
+        pushBtn("Withdraw", "LEAVE " + std::to_string(tournamentViewId), {340, 256, 150, 28});
     }
     tournamentSelection = std::clamp(tournamentSelection, 0, std::max(0, static_cast<int>(tournamentButtons.size()) - 1));
     BeginPanelTapRows(&tournamentSelection);
-    const size_t browseListCount = (!s && !tournamentConfirm && !tournamentShowingHistory && !tournamentConfiguring)
-        ? net->tournaments.list.size() : 0;
     for (size_t i = 0; i < tournamentButtons.size(); ++i) {
-        SDL_Rect r;
-        if (!s && !tournamentConfirm && !tournamentShowingHistory && !tournamentConfiguring) {
-            if (i < browseListCount) {
-                r = {18, 78 + static_cast<int>(i) * 34, 604, 29};
-            } else {
-                const int bi = static_cast<int>(i - browseListCount);
-                r = {18 + bi * 153, 396, 146, 26};
-            }
-        } else {
-            r = {18 + static_cast<int>(i % 4) * 153, 396 + static_cast<int>(i / 4) * 29, 146, 26};
-        }
-        menulist::SetDrawColor(rend, i == static_cast<size_t>(tournamentSelection) ? menulist::kButtonFocus : menulist::kButtonFill, 255);
-        auto fr = ToFRect(r); SDL_RenderFillRect(rend, &fr);
-        text(tournamentButtons[i].label, r.x + 7, r.y + 3, i == static_cast<size_t>(tournamentSelection) ? menulist::kGold : menulist::kText);
+        const SDL_Rect& r = btnRects[i];
+        const bool sel = i == static_cast<size_t>(tournamentSelection);
+        const bool isActiveTab = tournamentButtons[i].command == ("SECTION_" + std::to_string(tournamentSection % 5));
+        menulist::SetDrawColor(rend, sel ? menulist::kButtonFocus
+                                    : isActiveTab ? menulist::kSelFill
+                                    : menulist::kButtonFill, 255);
+        auto fr = ToFRect(r);
+        SDL_RenderFillRect(rend, &fr);
+        menulist::SetDrawColor(rend, (sel || isActiveTab) ? menulist::kGold : menulist::kRowRim, 220);
+        SDL_RenderRect(rend, &fr);
+        const int ty = r.y + (r.h - 18) / 2;
+        text(tournamentButtons[i].label, r.x + 8, ty, (sel || isActiveTab) ? menulist::kGold : menulist::kText);
+        if (!btnRightLabels[i].empty())
+            textRight(btnRightLabels[i], r.x + r.w - 10, ty, sel ? menulist::kGold : menulist::kMuted);
         AddPanelTapRow(static_cast<int>(i), r);
     }
     if (!net->tournamentError.empty()) {
         std::string error = net->tournamentError;
         std::replace(error.begin(), error.end(), '_', ' ');
-        text(error, 18, 429, menulist::kBad);
+        text(error, 18, 430, menulist::kBad);
     }
-    menulist::DrawFooterHint(rend, panelText, "ARROWS / D-PAD: MOVE   ENTER / A: SELECT   ESC / B: BACK");
+    menulist::DrawFooterHint(rend, panelText,
+        tournamentConfiguring
+            ? "UP/DOWN: MOVE   LEFT/RIGHT: CHANGE   ENTER / A: SELECT   ESC / B: BACK"
+            : "ARROWS / D-PAD: MOVE   ENTER / A: SELECT   ESC / B: BACK");
     panelText.UpdateStyle(15, TTF_STYLE_NORMAL);
 }
 
@@ -257,6 +369,22 @@ bool MainMenu::TournamentPanelKey(SDL_Event* e) {
         else showingTournament = false;
         return true;
     }
+    // In Create Tournament setup, LEFT/RIGHT step the focused setting's value directly.
+    if (tournamentConfiguring && !tournamentConfirm && count &&
+        (key == SDLK_LEFT || key == SDLK_RIGHT)) {
+        const bool forward = (key == SDLK_RIGHT);
+        const auto cmd = tournamentButtons[std::clamp(tournamentSelection, 0, count - 1)].command;
+        if (cmd == "CFG_MODE") { StepNetGameMode(forward); return true; }
+        if (cmd == "CFG_MODE_VAL") { StepNetModeValue(forward); return true; }
+        if (cmd == "CFG_ATTACK") { netAttackMode = forward ? NextAttackMode(netAttackMode) : PrevAttackMode(netAttackMode); return true; }
+        if (cmd == "CFG_CHAIN") { chainReactionEnabled = !chainReactionEnabled; return true; }
+        if (cmd == "CFG_AIM") { tournamentAimGuide = !tournamentAimGuide; return true; }
+        if (cmd == "CFG_COLORS") {
+            if (forward) { if (++tournamentColors > 8) tournamentColors = 2; }
+            else { if (--tournamentColors < 2) tournamentColors = 8; }
+            return true;
+        }
+    }
     if ((key == SDLK_UP || key == SDLK_LEFT) && count) tournamentSelection = (tournamentSelection + count - 1) % count;
     else if ((key == SDLK_DOWN || key == SDLK_RIGHT || key == SDLK_TAB) && count) tournamentSelection = (tournamentSelection + 1) % count;
     else if ((key == SDLK_RETURN || key == SDLK_SPACE) && count) {
@@ -268,17 +396,10 @@ bool MainMenu::TournamentPanelKey(SDL_Event* e) {
             showingTournament = false;
         }
         else if (command == "SECTION") { ++tournamentSection; }
+        else if (command.compare(0, 8, "SECTION_") == 0) { tournamentSection = std::stoi(command.substr(8)); }
         else if (command == "STAY") { tournamentConfirm = false; tournamentSelection = 0; }
         else if (command.compare(0, 9, "WITHDRAW ") == 0) { tournamentConfirm = true; tournamentSelection = 0; }
         else if (command.compare(0, 5, "VIEW ") == 0) OpenTournament(std::stoi(command.substr(5)));
-        // "Create tournament" on the browse list opens the ruleset screen
-        // instead of creating immediately -- CFG_CONFIRM below is what
-        // actually sends TOUR CREATE, once the organizer has had a chance
-        // to look at (and change) what they're locking in. Values start
-        // from whatever this device's own room settings currently hold
-        // (SyncRoomOptions'/mainmenu.cpp's usual "restore last-used
-        // settings" load already ran when the net panel opened), same as a
-        // freshly created room would.
         else if (command == "CONFIGURE") {
             tournamentConfiguring = true; tournamentSelection = 0;
             tournamentColors = playerColorCounts[0];
@@ -296,37 +417,16 @@ bool MainMenu::TournamentPanelKey(SDL_Event* e) {
         }
         else if (command == "CFG_BACK") { tournamentConfiguring = false; tournamentSelection = 0; }
         else if (command == "CFG_MODE") { StepNetGameMode(true); }
+        else if (command == "CFG_MODE_VAL") { StepNetModeValue(true); }
         else if (command == "CFG_ATTACK") { netAttackMode = NextAttackMode(netAttackMode); }
         else if (command == "CFG_CHAIN") { chainReactionEnabled = !chainReactionEnabled; }
         else if (command == "CFG_AIM") { tournamentAimGuide = !tournamentAimGuide; }
         else if (command == "CFG_COLORS") { if (++tournamentColors > 8) tournamentColors = 2; }
         else if (command == "CFG_CONFIRM") {
-            // Every slot gets the same value: a tournament match is always
-            // exactly two entrants (P1/P2), and mirroring across all five
-            // keeps this one BuildOptionsBlob call identical to the one a
-            // live room's SyncRoomOptions() already makes, rather than a
-            // second, tournament-only encoding to keep in sync with it.
             const int colors[5] = {tournamentColors, tournamentColors, tournamentColors, tournamentColors, tournamentColors};
             const bool noCompress[5] = {false, false, false, false, false};
             const bool aim[5] = {tournamentAimGuide, tournamentAimGuide, tournamentAimGuide, tournamentAimGuide, tournamentAimGuide};
             const int teams[5] = {0, 0, 0, 0, 0};
-            // victoriesLimit=1: the server's tournament bracket (server/tournament.c)
-            // already implements its own best-of-three across up to 3 SEPARATE
-            // rooms per match -- commit_result() tears the room down
-            // (game_tournament_retire -> remove_prio) the instant both sides'
-            // "TOUR REPORT" land, whether or not the match itself is decided,
-            // then re-creates a fresh room for the next round once both sides
-            // ready up again. A per-room victoriesLimit > 1 told the CLIENT to
-            // keep playing additional rounds inside that same room after the
-            // server had already torn it down -- so the very next in-game byte
-            // (win-claim 'F', stats-sync 'S', ...) landed on a connection the
-            // server had just demoted out of prio/binary-protocol mode and got
-            // fatally rejected as garbage (MISSING_FB_PROTOCOL_TAG), which is
-            // what actually caused "players immediately leave" and "winning one
-            // round forces the loser to forfeit the rest of the tournament"
-            // (2026-09-11 -- see docs/ONLINE_TOURNAMENT_HANDOFF.md). One room
-            // must equal exactly one round to match the server's own unit of
-            // play.
             std::string blob = NetworkClient::BuildOptionsBlob(chainReactionEnabled, /*continueWhenLeave=*/true,
                 /*singleTarget=*/false, /*victoriesLimit=*/1, colors, noCompress, aim, /*mouseEnabled=*/false,
                 netGameMode, RaceTargetAt(netRaceTargetIndex), TimedSecondsAt(netTimedSecondsIndex),
