@@ -209,6 +209,25 @@ void discordalert_fire_leaderboard_event(int final, long week_start, const char*
     }
 }
 
+void discordalert_fire_tournament_event(int tid, const char* event, int stage,
+                                         int match_id, int count,
+                                         const char* name1, const char* name2,
+                                         const char* score, const char* detail)
+{
+    if (!relay_configured) return;
+
+    char datagram[1024];
+    snprintf(datagram, sizeof(datagram), "TOUR|%d|%s|%d|%d|%d|%s|%s|%s|%s|%s",
+             tid, event ? event : "", stage, match_id, count,
+             name1 ? name1 : "", name2 ? name2 : "",
+             score ? score : "", detail ? detail : "", net_servername());
+
+    if (sendto(relay_socket, datagram, strlen(datagram), 0,
+               (struct sockaddr*)&relay_addr, sizeof(relay_addr)) < 0) {
+        l1(OUTPUT_TYPE_ERROR, "discordalert: sendto relay failed: %s", strerror(errno));
+    }
+}
+
 void discordalert_cleanup(void)
 {
     if (relay_socket != -1) {

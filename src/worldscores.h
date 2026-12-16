@@ -4,6 +4,8 @@
 #include <string>
 
 #include "worldboard.h"
+#include "tournamentstate.h"
+#include "weeklyboard.h"
 
 // The world board for classic single-player runs: this device's best runs go
 // to one server fixed at build time (kWorldScoresHost, platform.cpp) under the player's
@@ -55,6 +57,14 @@ void RequestBoards();
 enum class Status { Idle, Loading, Ready, Failed };
 Status BoardStatus();
 const WorldBoard& Board(int board);
+// Latest 20 completed tournaments from the same server (fetched with Boards).
+const std::vector<TournamentHistoryEntry>& TournamentHistory();
+
+// Fetch one player's multiplayer weekly + lifetime + tournament stats.
+void RequestPlayerStats(const std::string& name);
+bool PlayerStatsLoading();
+const PlayerStatsInfo& GetPlayerStats();
+void ClearPlayerStats();
 // Why the last attempt failed, for the screen; empty otherwise.
 const std::string& LastError();
 

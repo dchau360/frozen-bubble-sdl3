@@ -8,12 +8,18 @@
 void MainMenu::OpenTournament(int id) {
     showingTournament = true;
     tournamentViewId = id;
+    tournamentShowingHistory = false;
     tournamentSelection = tournamentSection = 0;
     tournamentConfirm = false;
     tournamentButtons.clear();
     SDL_StopTextInput(SDL_GetKeyboardFocus());
     NetworkClient* net = NetworkClient::Instance();
-    net->TournamentCommand(id ? "WATCH " + std::to_string(id) : "LIST");
+    if (id) {
+        net->TournamentCommand("WATCH " + std::to_string(id));
+    } else {
+        net->TournamentCommand("LIST");
+        net->TournamentCommand("HISTORY");
+    }
 }
 
 int MainMenu::LobbyTournamentIndex() const {
@@ -72,7 +78,7 @@ void MainMenu::TournamentPanelRender() {
         s = net->tournaments.Find(tournamentViewId);
     }
     tournamentButtons.clear();
-    text(tournamentConfiguring ? "CREATE TOURNAMENT" : s ? "TOURNAMENT #" + std::to_string(s->id) : "ONLINE TOURNAMENTS",
+    text(tournamentConfiguring ? "CREATE TOURNAMENT" : tournamentShowingHistory ? "RECENT TOURNAMENT RESULTS" : s ? "TOURNAMENT #" + std::to_string(s->id) : "ONLINE TOURNAMENTS",
          menulist::kBackBtn.x + menulist::kBackBtn.w + 12, 14, menulist::kGold);
     if (tournamentConfiguring) {
         text("Choose a ruleset -- locked in for every match once created", 18, 45);
@@ -89,9 +95,35 @@ void MainMenu::TournamentPanelRender() {
         tournamentButtons.push_back({colorsText, "CFG_COLORS"});
         tournamentButtons.push_back({"Create tournament", "CFG_CONFIRM"});
         tournamentButtons.push_back({"Back", "CFG_BACK"});
+    } else if (tournamentShowingHistory) {
+        text("Latest 20 completed tournaments · Winner & players", 18, 45);
+        if (net->tournaments.history.empty()) {
+            text("No completed tournaments yet.", 18, 96, menulist::kMuted);
+        } else {
+            const size_t shown = std::min<size_t>(net->tournaments.history.size(), 20);
+            for (size_t i = 0; i < shown; ++i) {
+                const auto& h = net->tournaments.history[i];
+                const int col = static_cast<int>(i / 10);
+                const int row = static_cast<int>(i % 10);
+                const int x = 18 + col * 308;
+                const int y = 74 + row * 31;
+                menulist::SetDrawColor(rend, row % 2 ? menulist::kRowStripe : menulist::kDialogFill, 255);
+                SDL_FRect r{static_cast<float>(x), static_cast<float>(y), 296.0f, 27.0f};
+                SDL_RenderFillRect(rend, &r);
+                menulist::SetDrawColor(rend, menulist::kRowRim, 255);
+                SDL_RenderRect(rend, &r);
+                std::string label = "#" + std::to_string(h.id) + " " + (h.champion.empty() ? "—" : h.champion);
+                if (!h.runnerUp.empty()) label += " vs " + h.runnerUp;
+                label += " · " + std::to_string(h.count) + "p";
+                text(label, x + 7, y + 4, i == 0 ? menulist::kGold : menulist::kText);
+            }
+        }
+        tournamentButtons.push_back({"Refresh", "HISTORY"});
+        tournamentButtons.push_back({"Back", "HIST_BACK"});
     } else if (!s) {
         text("Single elimination · 4–16 players · First to 2 wins", 18, 45);
         tournamentButtons.push_back({"Create tournament", "CONFIGURE"});
+        tournamentButtons.push_back({"Recent results", "SHOW_HISTORY"});
         tournamentButtons.push_back({"Refresh", "LIST"});
         for (const auto& item : net->tournaments.list)
             tournamentButtons.push_back({item.owner + " · " + std::to_string(item.count) + " · " + item.state, "VIEW " + std::to_string(item.id)});
@@ -183,7 +215,7 @@ void MainMenu::TournamentPanelRender() {
     BeginPanelTapRows(&tournamentSelection);
     for (size_t i = 0; i < tournamentButtons.size(); ++i) {
         SDL_Rect r;
-        if (!s && !tournamentConfirm) r = {18, 87 + static_cast<int>(i) * 30, 604, 27};
+        if (!s && !tournamentConfirm && !tournamentShowingHistory) r = {18, 87 + static_cast<int>(i) * 30, 604, 27};
         else r = {18 + static_cast<int>(i % 4) * 153, 396 + static_cast<int>(i / 4) * 29, 146, 26};
         menulist::SetDrawColor(rend, i == static_cast<size_t>(tournamentSelection) ? menulist::kButtonFocus : menulist::kButtonFill, 255);
         auto fr = ToFRect(r); SDL_RenderFillRect(rend, &fr);
@@ -206,6 +238,7 @@ bool MainMenu::TournamentPanelKey(SDL_Event* e) {
     if (key == SDLK_ESCAPE) {
         if (tournamentConfirm) { tournamentConfirm = false; tournamentSelection = 0; }
         else if (tournamentConfiguring) { tournamentConfiguring = false; tournamentSelection = 0; }
+        else if (tournamentShowingHistory) { tournamentShowingHistory = false; tournamentSelection = 0; }
         else if (tournamentViewId) { tournamentViewId = 0; showingTournament = false; }
         else showingTournament = false;
         return true;
@@ -232,6 +265,16 @@ bool MainMenu::TournamentPanelKey(SDL_Event* e) {
             tournamentConfiguring = true; tournamentSelection = 0;
             tournamentColors = playerColorCounts[0];
             tournamentAimGuide = playerAimGuide[0];
+        }
+        else if (command == "SHOW_HISTORY") {
+            tournamentShowingHistory = true;
+            tournamentSelection = 0;
+            net->TournamentCommand("HISTORY");
+        }
+        else if (command == "HIST_BACK") { tournamentShowingHistory = false; tournamentSelection = 0; }
+        else if (command == "LIST") {
+            net->TournamentCommand("LIST");
+            net->TournamentCommand("HISTORY");
         }
         else if (command == "CFG_BACK") { tournamentConfiguring = false; tournamentSelection = 0; }
         else if (command == "CFG_MODE") { StepNetGameMode(true); }

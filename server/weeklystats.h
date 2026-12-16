@@ -68,6 +68,16 @@ int weekly_merge(const char* from, const char* into);
  * that count is 0), or "" if it has no line this week. */
 void weekly_player_csv(const char* id, char* out, size_t outsz);
 
+/* The account's lifetime totals as "W,L,P", or "" if it has no record. */
+void weekly_player_lifetime_csv(const char* id, char* out, size_t outsz);
+
+/* Look up a player's weekly counts/ranks and lifetime totals by "nick#tag"
+ * (or bare "nick", preferring the entry with the most lifetime wins).
+ * Returns 1 if found, 0 otherwise. */
+int weekly_player_stats_by_tag(const char* query, char* out_nick, size_t out_nick_sz,
+                               char* out_tag, size_t out_tag_sz,
+                               int weekly_out[3], int rank_out[3], int life_out[3]);
+
 /* The account's competition rank in `cat` this week, or 0 when its count
  * there is 0 (or it has no line). */
 int weekly_rank(const char* id, enum weekly_category cat);

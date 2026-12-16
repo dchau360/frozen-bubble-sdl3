@@ -191,8 +191,9 @@ class WeeklyTestBase(unittest.TestCase):
             rest += recv_until(sock, b"\n").decode()
         self.assertIn("\n", rest, got + rest)
         fields = rest.split("\n", 1)[0].strip().split(" ")
-        self.assertEqual(len(fields), 6, rest)
+        self.assertEqual(len(fields), 7, rest)
         self.last_lobby_ranks = fields[5]
+        self.last_lifetime = fields[6]
         return fields[:5]
 
     def play_round(self, seats, winner, popped, accounts=None):

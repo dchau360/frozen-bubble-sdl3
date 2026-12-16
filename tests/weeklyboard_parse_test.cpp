@@ -29,6 +29,11 @@ int main() {
     CHECK(!r.Parse("1790553600 - - - - bob"));            // malformed lobby field
     CHECK(r.lobbyWinsRank.size() == 2);                   // ...leaves the board intact
 
+    // Lifetime stats (seventh field).
+    WeeklyBoard lf;
+    CHECK(lf.Parse("1790553600 bob=5 - - 5,1,50,1,1,1 - 12,4,300"));
+    CHECK(lf.hasLifetime && lf.lifeWins == 12 && lf.lifeLosses == 4 && lf.lifePopped == 300);
+
     // Empty lists and no line of your own.
     WeeklyBoard e;
     CHECK(e.Parse("1790553600 - - - -"));
@@ -43,6 +48,18 @@ int main() {
     CHECK(!b.Parse("1790553600 bob=x - - -"));            // bad count
     CHECK(!b.Parse("1790553600 - - - 1,2,3"));            // short own line
     CHECK(b.wins.size() == 3 && b.hasMine);
+    // PlayerStatsInfo (PLAYERSTATS reply).
+    PlayerStatsInfo ps;
+    CHECK(ps.Parse("alice#aabb 3,1,50,1,2,1 12,4,300 2,1"));
+    CHECK(ps.valid && ps.found && ps.name == "alice#aabb");
+    CHECK(ps.weekWins == 3 && ps.weekLosses == 1 && ps.weekPopped == 50);
+    CHECK(ps.weekWinsRank == 1 && ps.weekLossesRank == 2 && ps.weekPoppedRank == 1);
+    CHECK(ps.lifeWins == 12 && ps.lifeLosses == 4 && ps.lifePopped == 300);
+    CHECK(ps.tourWins == 2 && ps.tourRunnerUps == 1);
+    CHECK(ps.Parse("-"));
+    CHECK(ps.valid && !ps.found);
+    CHECK(!ps.Parse("alice#aabb 1,2 3,4,5 6,7"));
+
     std::cout << "weeklyboard-parse-test: ok\n";
     return 0;
 }

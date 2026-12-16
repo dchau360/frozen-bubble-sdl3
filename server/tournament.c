@@ -5,10 +5,13 @@
 #include <stdlib.h>
 #include <limits.h>
 #include <ctype.h>
+#include <errno.h>
+#include <time.h>
 #include <glib.h>
 #include "game.h"
 #include "net.h"
 #include "log.h"
+#include "discordalert.h"
 #include "tournament.h"
 
 #define TOUR_LIMIT 8
@@ -18,6 +21,16 @@
 #define COUNTDOWN_SECONDS 5
 #define REPORT_SECONDS 15
 #define RETAIN_SECONDS 1800
+#define HISTORY_LIMIT 20
+
+struct tournament_history_entry {
+    int id, count;
+    int64_t ts;
+    char champion[11], runner_up[11];
+};
+static struct tournament_history_entry history[HISTORY_LIMIT];
+static int history_count = 0;
+static char *history_path = NULL;
 
 enum tour_state { REGISTRATION, RUNNING, COMPLETE, CANCELLED };
 enum entrant_state { ENTERED, ALIVE, ELIMINATED, WITHDRAWN, CHAMPION };
@@ -53,6 +66,105 @@ struct tournament {
 static struct tournament tournaments[TOUR_LIMIT];
 static int next_tid = 1, watched[FB_MAX_FDS], connected[FB_MAX_FDS], command_count[FB_MAX_FDS];
 static int64_t clock_now, rate_window[FB_MAX_FDS];
+
+static int valid_history_nick(const char *s) {
+    size_t len = strlen(s);
+    if (!len || len > 10) return 0;
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char c = (unsigned char)s[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'))
+            return 0;
+    }
+    return 1;
+}
+
+static void history_save(void) {
+    if (!history_path) return;
+    char *dir = g_path_get_dirname(history_path);
+    g_mkdir_with_parents(dir, 0755);
+    g_free(dir);
+    char *tmp = g_strdup_printf("%s.tmp", history_path);
+    FILE *f = fopen(tmp, "w");
+    if (!f) {
+        l2(OUTPUT_TYPE_ERROR, "Failed to save tournament history to %s: %s", tmp, strerror(errno));
+        g_free(tmp);
+        return;
+    }
+    fprintf(f, "v1\n");
+    for (int i = 0; i < history_count; ++i) {
+        const struct tournament_history_entry *e = &history[i];
+        fprintf(f, "entry %d %" G_GINT64_FORMAT " %d %s %s\n",
+                e->id, e->ts, e->count,
+                e->champion[0] ? e->champion : "-",
+                e->runner_up[0] ? e->runner_up : "-");
+    }
+    if (ferror(f) != 0 || fclose(f) != 0 || rename(tmp, history_path) != 0)
+        l2(OUTPUT_TYPE_ERROR, "Failed to save tournament history to %s: %s", history_path, strerror(errno));
+    g_free(tmp);
+}
+
+static void history_record(int id, int64_t ts, int count, const char *champion, const char *runner_up) {
+    if (history_count < HISTORY_LIMIT) ++history_count;
+    for (int i = history_count - 1; i > 0; --i) history[i] = history[i - 1];
+    struct tournament_history_entry *e = &history[0];
+    memset(e, 0, sizeof(*e));
+    e->id = id;
+    e->ts = ts;
+    e->count = count;
+    if (champion && valid_history_nick(champion)) strcpy(e->champion, champion);
+    if (runner_up && valid_history_nick(runner_up)) strcpy(e->runner_up, runner_up);
+    history_save();
+}
+
+void tournament_history_init(void) {
+    g_free(history_path);
+    history_path = NULL;
+    history_count = 0;
+    const char *explicit_path = getenv("FB_SERVER_TOURNAMENT_HISTORY_FILE");
+    const char *hiscores = getenv("FB_SERVER_HISCORE_FILE");
+    const char *home = getenv("HOME");
+    if (explicit_path && *explicit_path) {
+        history_path = g_strdup(explicit_path);
+    } else if (hiscores && *hiscores) {
+        char *dir = g_path_get_dirname(hiscores);
+        history_path = g_build_filename(dir, "tournament_history.dat", NULL);
+        g_free(dir);
+    } else if (home) {
+        history_path = g_strdup_printf("%s/.fb-server/tournament_history.dat", home);
+    } else {
+        history_path = g_strdup("/var/lib/fb-server/tournament_history.dat");
+    }
+    FILE *f = fopen(history_path, "r");
+    if (!f) return;
+    char buf[256];
+    while (fgets(buf, sizeof(buf), f) && history_count < HISTORY_LIMIT) {
+        int id = 0, count = 0;
+        long long ts = 0;
+        char champ[16], runner[16];
+        if (sscanf(buf, "entry %d %lld %d %15s %15s", &id, &ts, &count, champ, runner) == 5 &&
+            id > 0 && ts >= 0 && count >= 0 && count <= ENTRANT_LIMIT) {
+            struct tournament_history_entry *e = &history[history_count++];
+            memset(e, 0, sizeof(*e));
+            e->id = id;
+            e->ts = (int64_t)ts;
+            e->count = count;
+            if (strcmp(champ, "-") != 0 && valid_history_nick(champ)) strcpy(e->champion, champ);
+            if (strcmp(runner, "-") != 0 && valid_history_nick(runner)) strcpy(e->runner_up, runner);
+        }
+    }
+    fclose(f);
+}
+
+void tournament_player_stats(const char *nick, int *wins, int *runner_ups) {
+    if (wins) *wins = 0;
+    if (runner_ups) *runner_ups = 0;
+    if (!nick || !*nick) return;
+    for (int i = 0; i < history_count; ++i) {
+        if (wins && history[i].champion[0] && strcmp(history[i].champion, nick) == 0) ++(*wins);
+        if (runner_ups && history[i].runner_up[0] && strcmp(history[i].runner_up, nick) == 0) ++(*runner_ups);
+    }
+}
 
 static void push(int fd, char *line) { send_line_log_push_binary(fd, line, line); }
 static void reply(int fd, const char *error) { send_line_log(fd, (char *)error, "TOUR"); }
@@ -129,6 +241,25 @@ static void eliminate(struct tournament *t, int id) {
     struct entrant *e = entrant(t, id);
     if (e && e->state == ALIVE) e->state = ELIMINATED;
 }
+static const char *entrant_name(struct tournament *t, int id) {
+    struct entrant *e = entrant(t, id);
+    return e ? e->name : "";
+}
+static void fire_match_event(struct tournament *t, struct match *m, const char *event, int win_id, const char *detail) {
+    char score[32];
+    snprintf(score, sizeof(score), "%d-%d", m->wa, m->wb);
+    const char *n1 = "";
+    const char *n2 = "";
+    if (win_id) {
+        n1 = entrant_name(t, win_id);
+        int lose_id = (win_id == m->a) ? m->b : m->a;
+        n2 = lose_id ? entrant_name(t, lose_id) : "";
+    } else {
+        n1 = m->a ? entrant_name(t, m->a) : "";
+        n2 = m->b ? entrant_name(t, m->b) : "";
+    }
+    discordalert_fire_tournament_event(t->id, event, m->stage, m->id, t->count, n1, n2, score, detail);
+}
 static void forfeit(struct tournament *t, struct match *m, int win) {
     retire(t, m);
     m->state = FORFEIT;
@@ -136,6 +267,7 @@ static void forfeit(struct tournament *t, struct match *m, int win) {
     m->wb = win && win == m->b ? 2 : 0;
     if (m->a != win) eliminate(t, m->a);
     if (m->b != win) eliminate(t, m->b);
+    fire_match_event(t, m, "MATCH", win, "forfeit");
 }
 /* Stage barriers are applied even to byes and empty subtrees. A withdrawn
  * previous-stage winner is rechecked when its next-stage seat is activated. */
@@ -152,17 +284,25 @@ static void advance(struct tournament *t) {
                     m->state = BYE;
                     m->wa = win && win == m->a ? 2 : 0;
                     m->wb = win && win == m->b ? 2 : 0;
+                    if (win) fire_match_event(t, m, "MATCH", win, "bye");
                 } else forfeit(t, m, available(t, m->a) ? m->a : available(t, m->b) ? m->b : 0);
             }
             if (!terminal(m)) all = 0;
         }
         if (!all) return;
         if (t->bracket[t->matches-1].stage == t->stage) {
-            t->champion = winner(&t->bracket[t->matches-1]);
+            struct match *fin = &t->bracket[t->matches-1];
+            t->champion = winner(fin);
             struct entrant *e = entrant(t, t->champion);
             if (e) e->state = CHAMPION;
+            int runner_id = (fin->a == t->champion) ? fin->b : (fin->b == t->champion ? fin->a : 0);
+            const char *champ_name = e ? e->name : "";
+            const char *runner_name = runner_id ? entrant_name(t, runner_id) : "";
             t->state = COMPLETE;
             t->expires = clock_now + RETAIN_SECONDS;
+            history_record(t->id, (int64_t)time(NULL), t->count, champ_name, runner_name);
+            discordalert_fire_tournament_event(t->id, "COMPLETE", t->stage, 0, t->count,
+                                               champ_name, runner_name, "", "");
             return;
         }
         int winners[8], n = 0;
@@ -183,6 +323,7 @@ static void commit_result(struct tournament *t, struct match *m, int win) {
     if (m->wa == 2 || m->wb == 2) {
         m->state = MATCH_COMPLETE;
         eliminate(t, m->wa == 2 ? m->b : m->a);
+        fire_match_event(t, m, "MATCH", win, "complete");
     } else next_round(m);
     advance(t);
 }
@@ -192,7 +333,10 @@ static void leave(struct tournament *t, struct entrant *e) {
         memmove(e, e+1, (size_t)(t->count-index-1)*sizeof(*e));
         --t->count;
         if (t->owner == id) t->owner = t->count ? t->entrants[0].id : 0;
-        if (!t->count) { t->state = CANCELLED; t->expires = clock_now+RETAIN_SECONDS; }
+        if (!t->count) {
+            t->state = CANCELLED; t->expires = clock_now+RETAIN_SECONDS;
+            discordalert_fire_tournament_event(t->id, "CANCELLED", t->stage, 0, 0, "", "", "", "empty");
+        }
     } else if (t->state == RUNNING && e->state == ALIVE) {
         e->state = WITHDRAWN;
         for (int i = 0; i < t->matches; ++i) {
@@ -253,12 +397,16 @@ void tournament_tick(int64_t now) {
                     m->state = PLAYING;
                     m->deadline = 0;
                     m->room = game_tournament_start(t->id, m->id, m->round, m->a, entrant(t,m->a)->fd, m->b, entrant(t,m->b)->fd, t->options);
-                    if (!m->room) { m->state = DISPUTED; }
+                    if (!m->room) {
+                        m->state = DISPUTED;
+                        fire_match_event(t, m, "DISPUTED", 0, "room_failed");
+                    }
                 }
                 changed = 1;
             } else if (m->state == REPORTING) {
                 retire(t, m);
                 m->state = DISPUTED;
+                fire_match_event(t, m, "DISPUTED", 0, "timeout");
                 changed = 1;
             }
         }
@@ -297,6 +445,7 @@ static void tournament_create(int fd, const char *options) {
     strcpy(t->options, options);
     struct entrant *e = &t->entrants[t->count++];
     e->id = t->next_pid++; e->fd = fd; strcpy(e->name,nick[fd]);
+    discordalert_fire_tournament_event(t->id, "CREATED", 0, 0, t->count, e->name, "", "", "");
     broadcast(t); reply(fd,"OK");
 }
 void tournament_command(int fd, const char *args) {
@@ -316,6 +465,23 @@ void tournament_command(int fd, const char *args) {
     for (int i = 1; i < argc; ++i) if (!number(tokens[i], &values[i-1])) { reply(fd, "BAD_ARGUMENTS"); return; }
     const char *op = tokens[0];
     if (!strcmp(op, "CAPS") && argc == 1) { push(fd, "TOUR_CAPS: 1"); reply(fd,"OK"); return; }
+    if (!strcmp(op, "HISTORY") && argc == 1) {
+        char line[1024] = "TOUR_HISTORY: "; int n = 14;
+        for (int i = 0; i < history_count && n < (int)sizeof(line) - 1; ++i) {
+            const struct tournament_history_entry *e = &history[i];
+            int wrote = snprintf(line + n, sizeof(line) - (size_t)n, "%s%d,%" G_GINT64_FORMAT ",%d,%s,%s",
+                                 i ? ";" : "", e->id, e->ts, e->count,
+                                 e->champion[0] ? e->champion : "-",
+                                 e->runner_up[0] ? e->runner_up : "-");
+            if (wrote < 0 || wrote >= (int)(sizeof(line) - (size_t)n)) {
+                line[n] = '\0';
+                break;
+            }
+            n += wrote;
+        }
+        if (!history_count) strcpy(line + n, "-");
+        push(fd, line); reply(fd, "OK"); return;
+    }
     if (!strcmp(op, "LIST") && argc == 1) {
         char line[1024] = "TOUR_LIST: "; int n = 11, count = 0;
         for (int i = 0; i < TOUR_LIMIT; ++i) if (tournaments[i].id) {
@@ -352,6 +518,8 @@ void tournament_command(int fd, const char *args) {
         if ((t->state == REGISTRATION && (!e || e->id != t->owner)) || (t->state != REGISTRATION && !admin_authorized[fd])) { reply(fd,"DENIED"); return; }
         for (int i = 0; i < t->matches; ++i) retire(t,&t->bracket[i]);
         t->state = CANCELLED; t->expires = clock_now+RETAIN_SECONDS;
+        discordalert_fire_tournament_event(t->id, "CANCELLED", t->stage, 0, t->count,
+                                           e ? e->name : "", "", "", "");
     } else if (!strcmp(op,"START")) {
         if (!e || e->id != t->owner) { reply(fd,"DENIED"); return; }
         if (t->state != REGISTRATION) { reply(fd,"NOT_REGISTERING"); return; }
@@ -377,6 +545,12 @@ void tournament_command(int fd, const char *args) {
         for (int i = 0; i < t->count-opening; ++i) {
             int rev = 0; for (int bits = opening, x = i; bits > 1; bits /= 2, x /= 2) rev = rev*2+(x&1);
             t->bracket[rev].b = order[opening+i];
+        }
+        {
+            char slots_buf[16];
+            snprintf(slots_buf, sizeof(slots_buf), "%d", t->slots);
+            discordalert_fire_tournament_event(t->id, "STARTED", 0, 0, t->count,
+                                               entrant_name(t, t->owner), "", "", slots_buf);
         }
         advance(t);
     } else if (!strcmp(op,"READY") && t->state == REGISTRATION) {
@@ -410,7 +584,11 @@ void tournament_command(int fd, const char *args) {
                 m->reports[side] = win;
                 if (m->reports[1-side] >= 0) {
                     if (m->reports[1-side] == win) commit_result(t,m,win);
-                    else { retire(t,m); m->state = DISPUTED; }
+                    else {
+                        retire(t,m);
+                        m->state = DISPUTED;
+                        fire_match_event(t, m, "DISPUTED", 0, "conflict");
+                    }
                 } else { m->state = REPORTING; m->deadline = clock_now+REPORT_SECONDS; }
             }
         }

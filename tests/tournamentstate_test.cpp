@@ -54,7 +54,20 @@ int main() {
     CHECK(state.Apply("TOUR_ASSIGN: 1 1 3 1 Ada 2 Bob"));
     CHECK(state.assignment.round == 3 && !state.assignment.returned);
     CHECK(TournamentReportCommand(state.assignment, "Ada") == "REPORT 1 1 3 1");
+    CHECK(state.Apply("TOUR_HISTORY: 42,1700000000,8,Ada,Bob;41,1699990000,4,Eve,-"));
+    CHECK(state.history.size() == 2);
+    CHECK(state.history[0].id == 42 && state.history[0].count == 8 && state.history[0].ts == 1700000000 &&
+          state.history[0].champion == "Ada" && state.history[0].runnerUp == "Bob");
+    CHECK(state.history[1].id == 41 && state.history[1].count == 4 &&
+          state.history[1].champion == "Eve" && state.history[1].runnerUp.empty());
+    CHECK(!state.Apply("TOUR_HISTORY: 0,1700000000,8,Ada,Bob"));
+    CHECK(!state.Apply("TOUR_HISTORY: 42,-1,8,Ada,Bob"));
+    CHECK(!state.Apply("TOUR_HISTORY: 42,1700000000,17,Ada,Bob"));
+    CHECK(state.history.size() == 2); // invalid update is atomic
+    CHECK(state.Apply("TOUR_HISTORY: -"));
+    CHECK(state.history.empty());
+    CHECK(state.Apply("TOUR_HISTORY: 42,1700000000,8,Ada,Bob"));
     state.Reset();
-    CHECK(!state.supported && state.list.empty() && state.ActiveId() == 0);
+    CHECK(!state.supported && state.list.empty() && state.history.empty() && state.ActiveId() == 0);
     std::cout << "Tournament state parsing passed\n";
 }

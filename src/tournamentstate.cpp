@@ -20,6 +20,11 @@ bool Number(const std::string& s, int& value, int max = 2147483647) {
     const auto result = std::from_chars(s.data(), s.data() + s.size(), value);
     return result.ec == std::errc() && result.ptr == s.data() + s.size() && value >= 0 && value <= max;
 }
+bool Timestamp(const std::string& s, long long& value) {
+    if (s.empty()) return false;
+    const auto result = std::from_chars(s.data(), s.data() + s.size(), value);
+    return result.ec == std::errc() && result.ptr == s.data() + s.size() && value >= 0;
+}
 bool Nick(const std::string& s) {
     return !s.empty() && s.size() <= 10 &&
         std::all_of(s.begin(), s.end(), [](unsigned char c) {
@@ -157,6 +162,26 @@ bool TournamentState::Apply(const std::string& push) {
     if (colon == std::string::npos) return false;
     const auto kind = push.substr(0, colon), body = push.substr(colon + 2);
     if (kind == "TOUR_CAPS") { supported = body == "1"; return supported; }
+    if (kind == "TOUR_HISTORY") {
+        std::vector<TournamentHistoryEntry> updated;
+        if (body != "-") {
+            const auto entries = Split(body, ';');
+            if (entries.size() > 20) return false;
+            for (const auto& entry : entries) {
+                const auto f = Split(entry, ',');
+                TournamentHistoryEntry item;
+                if (f.size() != 5 || !Number(f[0], item.id) || !item.id ||
+                    !Timestamp(f[1], item.ts) || !Number(f[2], item.count, 16) ||
+                    (f[3] != "-" && !Nick(f[3])) ||
+                    (f[4] != "-" && !Nick(f[4]))) return false;
+                if (f[3] != "-") item.champion = f[3];
+                if (f[4] != "-") item.runnerUp = f[4];
+                updated.push_back(std::move(item));
+            }
+        }
+        history = std::move(updated);
+        return true;
+    }
     if (kind == "TOUR_LIST") {
         std::vector<TournamentListing> updated;
         std::set<int> ids;

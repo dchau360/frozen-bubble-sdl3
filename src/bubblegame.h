@@ -487,6 +487,7 @@ struct BubbleArray {
     // slot geometries and paged in/out of view via BubbleGame::netViewPage.
     bool boardVisible = true;  // Whether this array's board should be rendered this frame
     int parkedSlot = -1;       // -1 for player 0 / <=5-player games; 0-3 mini-slot index otherwise
+    int displaySlot = -1;      // -1 or 0-3 corner slot where this board is *drawn* (spillover in auto mode)
     bool wasInDanger = false;  // last observed danger state; edge-detects auto view re-ranks
     // >5-player royale: frames left to blink this board's border after actually being
     // attacked (SendMalusToOpponent's send sites set it) -- distinct from sendMalusToOne,
@@ -523,6 +524,19 @@ struct BubbleArray {
             }
         }
 
+        return false;
+    }
+
+    // True when any bubble is within `margin` rows of the danger zone (used by
+    // the >5-player royale auto-ranker so it surfaces boards *approaching*
+    // danger instead of boards that are already dead).
+    bool bubbleNearDanger(int margin = 2) const {
+        const int threshold = dangerZone - margin;
+        for (int i = threshold < 0 ? 0 : threshold; i < 13; i++) {
+            for (const Bubble &bubble : bubbleMap[i]) {
+                if (bubble.bubbleId != -1) return true;
+            }
+        }
         return false;
     }
 
@@ -871,6 +885,9 @@ public:
     // Returns true when consumed by the CHAT button (so the caller must
     // not treat the tap as "next round").
     bool HandleFinishedTap(float lx, float ly);
+    // >5-player royale: tap a visible opponent mini-board corner to pin it
+    // while spectating (re-tap to unpin to auto), or target it while alive.
+    bool HandleRoyaleCornerTap(float lx, float ly);
 private:
     // Apply one already-parsed in-game payload to the simulation. This is the
     // whole opcode switch that used to live inside ProcessNetworkMessages():

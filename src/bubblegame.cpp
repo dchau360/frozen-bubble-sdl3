@@ -1019,6 +1019,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
             bubbleArrays[0].hurryTimer = bubbleArrays[0].warnTimer = 0;
             bubbleArrays[0].hurryTexture = IMG_LoadTexture(rend, ASSET("/gfx/hurry_p1.png").c_str());
             bubbleArrays[0].parkedSlot = -1;
+            bubbleArrays[0].displaySlot = -1;
 
             for (int i = 1; i < currentSettings.playerCount; i++) {
                 BubbleArray& b = bubbleArrays[i];
@@ -1026,6 +1027,7 @@ void BubbleGame::NewGame(SetupSettings setup) {
                 ApplyMiniSlotGeometry(b, slot, rend, shooterTexture,
                                       (i >= 2) ? &bubbleArrays[1].penguinSprite : nullptr);
                 b.parkedSlot = slot;
+                b.displaySlot = slot;
                 b.playerAssigned = i;
                 b.mpWinner = false;
                 b.mpDone = false;
@@ -1664,8 +1666,10 @@ void BubbleGame::ApplyNetViewPage() {
         return;
     }
     if (netViewPage >= NetViewPageCount(n)) netViewPage = 0;
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
+        bubbleArrays[i].displaySlot = bubbleArrays[i].parkedSlot;
         bubbleArrays[i].boardVisible = NetViewBoardVisible(n, netViewPage, i);
+    }
 }
 
 void BubbleGame::CycleNetViewPage() {
@@ -1688,11 +1692,14 @@ void BubbleGame::CycleNetViewPage() {
 
 void BubbleGame::ApplyNetViewAuto() {
     int n = currentSettings.playerCount;
+    const bool localAlive = (bubbleArrays[0].playerState == BubbleArray::PlayerState::ALIVE);
     NetViewBoardState states[MAX_NET_PLAYERS];
     for (int i = 0; i < n; i++) {
         states[i].alive = bubbleArrays[i].playerState == BubbleArray::PlayerState::ALIVE;
-        states[i].targetingMe = (i != 0) && (playerTargeting[i] == 0);
-        states[i].inDanger = bubbleArrays[i].bubbleOnDanger();
+        // Once the local player is out, stop prioritizing opponents who had
+        // been targeting us before we died.
+        states[i].targetingMe = localAlive && (i != 0) && (playerTargeting[i] == 0);
+        states[i].inDanger = bubbleArrays[i].bubbleNearDanger(2);
         states[i].visible = bubbleArrays[i].boardVisible;
     }
     std::array<int, 4> picks = RankNetViewBoards(n, sendMalusToOne, states);
@@ -1703,13 +1710,27 @@ void BubbleGame::ApplyNetViewAuto() {
         (netViewPinnedIdx >= n ||
          bubbleArrays[netViewPinnedIdx].playerState != BubbleArray::PlayerState::ALIVE))
         netViewPinnedIdx = -1;
-    if (netViewPinnedIdx > 0)
-        picks[(netViewPinnedIdx - 1) % 4] = netViewPinnedIdx;
+    if (netViewPinnedIdx > 0) {
+        bool alreadyPicked = false;
+        for (int c = 0; c < 4; c++) {
+            if (picks[c] == netViewPinnedIdx) { alreadyPicked = true; break; }
+        }
+        if (!alreadyPicked)
+            picks[(netViewPinnedIdx - 1) % 4] = netViewPinnedIdx;
+    }
 
     bubbleArrays[0].boardVisible = true;
-    for (int i = 1; i < n; i++) bubbleArrays[i].boardVisible = false;
-    for (int c = 0; c < 4; c++)
-        if (picks[c] >= 0) bubbleArrays[picks[c]].boardVisible = true;
+    bubbleArrays[0].displaySlot = -1;
+    for (int i = 1; i < n; i++) {
+        bubbleArrays[i].boardVisible = false;
+        bubbleArrays[i].displaySlot = bubbleArrays[i].parkedSlot;
+    }
+    for (int c = 0; c < 4; c++) {
+        if (picks[c] >= 0) {
+            bubbleArrays[picks[c]].boardVisible = true;
+            bubbleArrays[picks[c]].displaySlot = c;
+        }
+    }
 }
 
 void BubbleGame::ReRankNetView() {

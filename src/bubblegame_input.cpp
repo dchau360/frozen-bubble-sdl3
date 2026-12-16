@@ -78,6 +78,54 @@ bool BubbleGame::HandleFinishedTap(float lx, float ly) {
     return true;
 }
 
+bool BubbleGame::HandleRoyaleCornerTap(float lx, float ly) {
+    if (!currentSettings.networkGame || currentSettings.playerCount <= 5 ||
+        gameFinish || chattingMode) {
+        return false;
+    }
+    static const SDL_Rect kCornerRects[4] = {
+        {14, 13, 140, 218},   // slot 0 = top-left
+        {486, 13, 140, 218},  // slot 1 = top-right
+        {14, 241, 140, 218},  // slot 2 = bottom-left
+        {486, 241, 140, 218}, // slot 3 = bottom-right
+    };
+    int tappedSlot = -1;
+    for (int s = 0; s < 4; ++s) {
+        const SDL_Rect& r = kCornerRects[s];
+        if (lx >= r.x && lx < r.x + r.w && ly >= r.y && ly < r.y + r.h) {
+            tappedSlot = s;
+            break;
+        }
+    }
+    if (tappedSlot < 0) return false;
+
+    const bool spectating = (bubbleArrays[0].playerState != BubbleArray::PlayerState::ALIVE);
+    for (int i = 1; i < currentSettings.playerCount; ++i) {
+        const int effSlot = (bubbleArrays[i].displaySlot >= 0 && bubbleArrays[i].displaySlot < 4)
+                                ? bubbleArrays[i].displaySlot
+                                : bubbleArrays[i].parkedSlot;
+        if (bubbleArrays[i].boardVisible &&
+            effSlot == tappedSlot &&
+            bubbleArrays[i].playerState == BubbleArray::PlayerState::ALIVE) {
+            if (spectating) {
+                if (netViewPinnedIdx == i) {
+                    netViewPinnedIdx = -1;
+                } else {
+                    netViewPinnedIdx = i;
+                }
+                netViewAuto = true;
+                ApplyNetViewAuto();
+                PlaySFX("menu_change");
+            } else {
+                SetSendMalusToOne(sendMalusToOne == i ? -1 : i);
+                PlaySFX("menu_change");
+            }
+            return true;
+        }
+    }
+    return spectating;
+}
+
 void BubbleGame::HandleMouseAim(float mx, float my) {
     if (chattingMode) return;
     if (!currentSettings.mouseEnabled) return;
@@ -673,6 +721,7 @@ void BubbleGame::HandleInput(SDL_Event *e) {
                                 netViewPinnedIdx = -1;
                                 netViewAuto = true;
                                 ApplyNetViewAuto();
+                                PlaySFX("menu_change");
                             } else {
                                 SetSendMalusToOne(-1);
                             }
@@ -681,8 +730,11 @@ void BubbleGame::HandleInput(SDL_Event *e) {
                                      : (e->key.key == SDLK_2) ? 1
                                      : (e->key.key == SDLK_3) ? 2 : 3;
                             for (int i = 1; i < currentSettings.playerCount; i++) {
+                                const int effSlot = (bubbleArrays[i].displaySlot >= 0 && bubbleArrays[i].displaySlot < 4)
+                                                        ? bubbleArrays[i].displaySlot
+                                                        : bubbleArrays[i].parkedSlot;
                                 if (bubbleArrays[i].boardVisible &&
-                                    bubbleArrays[i].parkedSlot == slot &&
+                                    effSlot == slot &&
                                     bubbleArrays[i].playerState == BubbleArray::PlayerState::ALIVE) {
                                     if (spectating) {
                                         // Pinning implies watching auto view: leave
@@ -690,6 +742,7 @@ void BubbleGame::HandleInput(SDL_Event *e) {
                                         netViewPinnedIdx = i;
                                         netViewAuto = true;
                                         ApplyNetViewAuto();
+                                        PlaySFX("menu_change");
                                     } else {
                                         SetSendMalusToOne(i);
                                     }

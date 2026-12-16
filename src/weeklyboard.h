@@ -20,6 +20,9 @@ struct WeeklyBoard {
     bool hasMine = false;
     int myWins = 0, myLosses = 0, myPopped = 0;
     int myWinsRank = 0, myLossesRank = 0, myPoppedRank = 0;  // 0 = unranked
+    // The asking player's lifetime totals (optional 7th field).
+    bool hasLifetime = false;
+    int lifeWins = 0, lifeLosses = 0, lifePopped = 0;
     // Round-wins rank of each player currently in the lobby who has one --
     // the "#2" badge beside names in the lobby's Online sidebar.
     std::map<std::string, int> lobbyWinsRank;
@@ -31,6 +34,19 @@ struct WeeklyBoard {
 
     // Competition rank ("1, 2, 2, 4") of list[i].
     static int Rank(const std::vector<std::pair<std::string, int>>& list, size_t i);
+};
+
+// Parsed reply to fb-server's PLAYERSTATS <nick#tag_or_nick> command.
+struct PlayerStatsInfo {
+    bool valid = false;
+    bool found = false;
+    std::string name;
+    int weekWins = 0, weekLosses = 0, weekPopped = 0;
+    int weekWinsRank = 0, weekLossesRank = 0, weekPoppedRank = 0;
+    int lifeWins = 0, lifeLosses = 0, lifePopped = 0;
+    int tourWins = 0, tourRunnerUps = 0;
+
+    bool Parse(const std::string& payload);
 };
 
 #endif

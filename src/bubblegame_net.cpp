@@ -484,6 +484,7 @@ void BubbleGame::ApplyInboundGameMessage(int senderId, const std::string &gameDa
                 SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
                         "Set mp_stick for player %d (array %d): cx=%d cy=%d col=%d nextBubble=%d nextColors[%zu]",
                         senderId, opponentIdx, cx, cy, bubbleColor, opponentArray.nextBubble, recvNextColors.size());
+                ReRankNetView();
             } else {
                 SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                             "Failed to parse stick message: %s", gameData.c_str());
@@ -674,6 +675,7 @@ void BubbleGame::ApplyInboundGameMessage(int senderId, const std::string &gameDa
                         opponentArray.newShoot = true;
                         malus.shouldClear = true;
                         CheckPossibleDestroy(opponentArray);
+                        ReRankNetView();
                         // Don't check game state for opponent - they will send 'F' message if they win/lose
                         break;
                     }

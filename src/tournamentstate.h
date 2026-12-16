@@ -31,6 +31,11 @@ struct TournamentListing {
     int id = 0, count = 0;
     std::string state, owner;
 };
+struct TournamentHistoryEntry {
+    int id = 0, count = 0;
+    long long ts = 0;
+    std::string champion, runnerUp;
+};
 struct TournamentAssignment {
     int tournament = 0, match = 0, round = 0, a = 0, b = 0;
     std::string nickA, nickB;
@@ -50,6 +55,7 @@ public:
     int ActiveId() const;
     bool supported = false;
     std::vector<TournamentListing> list;
+    std::vector<TournamentHistoryEntry> history;
     std::map<int, TournamentSnapshot> snapshots;
     TournamentAssignment assignment;
 };

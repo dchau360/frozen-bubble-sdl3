@@ -700,9 +700,10 @@ void BubbleGame::ApplyPlayerLoss(BubbleArray& player) {
         bubbleArrays[player.lastAttackerIdx].rKills++;
     }
 
-    if (currentSettings.networkGame && currentSettings.playerCount > 5 &&
-        sendMalusToOne == player.playerAssigned) {
-        SetSendMalusToOne(-1);
+    if (currentSettings.networkGame && currentSettings.playerCount > 5) {
+        if (player.playerAssigned == 0 || sendMalusToOne == player.playerAssigned) {
+            SetSendMalusToOne(-1);
+        }
     }
     ReRankNetView();
 }

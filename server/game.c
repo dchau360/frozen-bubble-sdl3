@@ -496,9 +496,50 @@ static void list_games_aux(gpointer data, gpointer user_data)
  * anywhere in a line, and a nick ending in either word followed by ':'
  * would otherwise be misread as that message. */
 #define WEEKLY_LOBBY_TOP_N 10
+static void playerstats_command(int fd, char* args, char* msg_orig)
+{
+        char nick_buf[32] = "", tag_buf[16] = "", bare[32] = "";
+        int weekly[3] = {0, 0, 0}, ranks[3] = {0, 0, 0}, life[3] = {0, 0, 0};
+        int tw = 0, tr = 0, found;
+        const char* hash;
+        char* line;
+        if (!args || !*args) {
+                send_line_log(fd, (char*)"-", msg_orig);
+                return;
+        }
+        hash = strchr(args, '#');
+        if (hash) {
+                size_t nlen = (size_t)(hash - args);
+                if (nlen >= sizeof(bare)) nlen = sizeof(bare) - 1;
+                memcpy(bare, args, nlen);
+                bare[nlen] = '\0';
+        } else {
+                snprintf(bare, sizeof(bare), "%s", args);
+        }
+        found = weekly_player_stats_by_tag(args, nick_buf, sizeof(nick_buf),
+                                           tag_buf, sizeof(tag_buf), weekly, ranks, life);
+        tournament_player_stats(found ? nick_buf : bare, &tw, &tr);
+        if (!found && !tw && !tr) {
+                send_line_log(fd, (char*)"-", msg_orig);
+                return;
+        }
+        if (found) {
+                line = asprintf_("%s#%s %d,%d,%d,%d,%d,%d %d,%d,%d %d,%d",
+                                 nick_buf, tag_buf,
+                                 weekly[0], weekly[1], weekly[2],
+                                 ranks[0], ranks[1], ranks[2],
+                                 life[0], life[1], life[2],
+                                 tw, tr);
+        } else {
+                line = asprintf_("%s 0,0,0,0,0,0 0,0,0 %d,%d", bare, tw, tr);
+        }
+        send_line_log(fd, line, msg_orig);
+        free(line);
+}
+
 static void weekly_command(int fd, char* msg_orig)
 {
-        char wins[512], losses[512], popped[512], me[96], lobby[2048] = "";
+        char wins[512], losses[512], popped[512], me[96], me_life[64], lobby[2048] = "";
         char* line;
         GList* it;
         size_t used = 0;
@@ -506,6 +547,7 @@ static void weekly_command(int fd, char* msg_orig)
         weekly_top_csv(WEEKLY_LOSSES, WEEKLY_LOBBY_TOP_N, losses, sizeof(losses));
         weekly_top_csv(WEEKLY_POPPED, WEEKLY_LOBBY_TOP_N, popped, sizeof(popped));
         weekly_player_csv(account_id(fd), me, sizeof(me));
+        weekly_player_lifetime_csv(account_id(fd), me_life, sizeof(me_life));
         for (it = open_players; it; it = it->next) {
                 int ofd = GPOINTER_TO_INT(it->data);
                 int r = nick[ofd] ? weekly_rank(account_id(ofd), WEEKLY_WINS) : 0;
@@ -519,10 +561,10 @@ static void weekly_command(int fd, char* msg_orig)
                 }
                 used += (size_t)w;
         }
-        line = asprintf_("%ld %s %s %s %s %s", (long)weekly_week_start(),
+        line = asprintf_("%ld %s %s %s %s %s %s", (long)weekly_week_start(),
                          wins[0] ? wins : "-", losses[0] ? losses : "-",
                          popped[0] ? popped : "-", me[0] ? me : "-",
-                         lobby[0] ? lobby : "-");
+                         lobby[0] ? lobby : "-", me_life[0] ? me_life : "-");
         send_line_log(fd, line, msg_orig);
         free(line);
 }
@@ -1922,6 +1964,8 @@ int process_msg(int fd, char* msg)
                 send_line_log(fd, list_games_str, msg_orig);
         } else if (streq(current_command, "WEEKLY")) {
                 weekly_command(fd, msg_orig);
+        } else if (streq(current_command, "PLAYERSTATS")) {
+                playerstats_command(fd, args, msg_orig);
         } else if (streq(current_command, "HISCORE")) {
                 if (!rate_limited(fd, RL_HISCORE, msg_orig))
                         hiscore_command(fd, args, msg_orig);

@@ -305,9 +305,9 @@ void HighscoreManager::LoadHighscoreLevels(const char *path) {
 // The MY SCORES / WORLD POINTS / WORLD LEVEL tabs, a row under the track
 // tabs; and the world view's one button. Shared by drawing and hit-testing,
 // like ScoreTrackTabRect.
-constexpr int kScopeTabs = 3;
+constexpr int kScopeTabs = 4;
 static SDL_Rect ScoreScopeTabRect(int tab) {
-    constexpr int w = 130, h = 22, gap = 10;
+    constexpr int w = 122, h = 22, gap = 8;
     constexpr int x0 = 640 / 2 - (w * kScopeTabs + gap * (kScopeTabs - 1)) / 2;
     return { x0 + tab * (w + gap), 40, w, h };
 }
@@ -626,7 +626,11 @@ void HighscoreManager::RenderScoreScreen() {
         // CheckAndAddScore keeps each in (higher level, then faster), top 10.
         const std::vector<Shown> scores = ShownLocal(gameSettings->scoreTracks());
         if (rowSelect) ClampSelection();
-        if (viewWorld) RenderWorldBoard();
+        if (viewWorld) {
+            if (viewTournaments) RenderTournamentBoard();
+            else RenderWorldBoard();
+        }
+        if (showingPlayerStats) RenderPlayerStatsCard();
         for (size_t i = 0; i < scores.size() && !viewWorld; i++) {
             int sx = 64, sy = 85;
             if (smallBG[i]) { float fw, fh; SDL_GetTextureSize(smallBG[i], &fw, &fh); sx = (int)fw; sy = (int)fh; }
@@ -683,7 +687,7 @@ void HighscoreManager::RenderScoreScreen() {
         // RIGHT from a keyboard/gamepad to cycle keyboard, mouse, both. Own TTFText, not panelText: panelText's
         // style/color is shared mutable state that ShowNewScorePanel()/
         // RenderPanel() need left alone.
-        for (int track = 0; track < 2; track++) {
+        for (int track = 0; track < 2 && !viewTournaments; track++) {
             SDL_Rect box = ScoreTrackTabRect(track);
             bool active = ShowsTrack(track);
 
@@ -706,7 +710,7 @@ void HighscoreManager::RenderScoreScreen() {
         }
 
         if (worldscores::Available()) {
-            static const char* kScopeLabels[kScopeTabs] = {"MY SCORES", "POINTS", "LEVEL"};
+            static const char* kScopeLabels[kScopeTabs] = {"MY SCORES", "POINTS", "LEVEL", "TOURNAMENTS"};
             for (int tab = 0; tab < kScopeTabs; tab++) {
                 SDL_Rect box = ScoreScopeTabRect(tab);
                 bool active = (tab == ScopeTab());
@@ -773,9 +777,11 @@ void HighscoreManager::RenderScoreScreen() {
 void HighscoreManager::SetScopeTab(int tab) {
     rowSelect = false;  // another board: its own rows
     if (tab == 0) {
+        viewTournaments = false;
         SetViewWorld(false);
     } else if (worldscores::Available()) {
-        viewPoints = tab == 1;
+        viewTournaments = (tab == 3);
+        viewPoints = (tab == 1);
         SetViewWorld(true);
     }
 }
@@ -789,6 +795,106 @@ void HighscoreManager::SetViewWorld(bool world) {
          SDL_GetTicks() - worldFetchedAt > 30000)) {
         worldscores::RequestBoards();
         worldFetchedAt = SDL_GetTicks();
+    }
+}
+
+void HighscoreManager::OpenPlayerStats(const std::string& name) {
+    if (name.empty() || !worldscores::Available()) return;
+    showingPlayerStats = true;
+    playerStatsQuery = name;
+    worldscores::RequestPlayerStats(name);
+    AudioMixer::Instance()->PlaySFX("menu_selected");
+}
+
+void HighscoreManager::RenderPlayerStatsCard() {
+    auto put = [&](const std::string& str, int x, int y, int size, int style, SDL_Color color) {
+        trackLabelText.UpdateStyle(size, style);
+        trackLabelText.UpdateColor(color, menulist::kTextShadow);
+        trackLabelText.UpdateText(rend, str.c_str(), 0);
+        trackLabelText.UpdatePosition({x, y});
+        SDL_FRect fr = ToFRect(*trackLabelText.Coords());
+        SDL_RenderTexture(rend, trackLabelText.Texture(), nullptr, &fr);
+    };
+    SDL_SetRenderDrawBlendMode(rend, SDL_BLENDMODE_BLEND);
+    menulist::SetDrawColor(rend, menulist::kDialogFill, 245);
+    SDL_FRect card{90.f, 120.f, 460.f, 200.f};
+    SDL_RenderFillRect(rend, &card);
+    menulist::SetDrawColor(rend, menulist::kGold, 255);
+    SDL_RenderRect(rend, &card);
+    const auto& ps = worldscores::GetPlayerStats();
+    const std::string heading = ps.found ? ps.name : playerStatsQuery;
+    put(heading, 112, 138, 15, TTF_STYLE_BOLD, menulist::kGold);
+    if (worldscores::PlayerStatsLoading()) {
+        put("Loading stats...", 112, 178, 13, TTF_STYLE_NORMAL, menulist::kMuted);
+    } else if (!ps.found) {
+        put("No multiplayer or tournament stats yet.", 112, 178, 13, TTF_STYLE_NORMAL, menulist::kMuted);
+    } else {
+        auto rk = [](int r) { return r > 0 ? " (#" + std::to_string(r) + ")" : std::string(""); };
+        char buf1[160], buf2[160], buf3[160];
+        snprintf(buf1, sizeof(buf1), "This week: %d wins%s \u00b7 %d losses%s \u00b7 %d popped%s",
+                 ps.weekWins, rk(ps.weekWinsRank).c_str(),
+                 ps.weekLosses, rk(ps.weekLossesRank).c_str(),
+                 ps.weekPopped, rk(ps.weekPoppedRank).c_str());
+        snprintf(buf2, sizeof(buf2), "Lifetime:  %d wins \u00b7 %d losses \u00b7 %d popped",
+                 ps.lifeWins, ps.lifeLosses, ps.lifePopped);
+        snprintf(buf3, sizeof(buf3), "Tournaments (last 20): %d win%s \u00b7 %d runner-up%s",
+                 ps.tourWins, ps.tourWins == 1 ? "" : "s",
+                 ps.tourRunnerUps, ps.tourRunnerUps == 1 ? "" : "s");
+        put(buf1, 112, 174, 13, TTF_STYLE_NORMAL, menulist::kText);
+        put(buf2, 112, 202, 13, TTF_STYLE_BOLD, menulist::kGold);
+        put(buf3, 112, 230, 13, TTF_STYLE_NORMAL, menulist::kText);
+    }
+    SDL_FRect btn{247.f, 276.f, 146.f, 26.f};
+    menulist::SetDrawColor(rend, menulist::kButtonFocus, 255);
+    SDL_RenderFillRect(rend, &btn);
+    put("Close", 299, 280, 13, TTF_STYLE_BOLD, menulist::kGold);
+}
+
+void HighscoreManager::RenderTournamentBoard() {
+    auto text = [&](const std::string& str, int x, int y, SDL_Color color, int size = 13,
+                    int style = TTF_STYLE_NORMAL) {
+        trackLabelText.UpdateStyle(size, style);
+        trackLabelText.UpdateColor(color, menulist::kTextShadow);
+        trackLabelText.UpdateText(rend, str.c_str(), 0);
+        trackLabelText.UpdatePosition({x, y});
+        SDL_FRect fr = ToFRect(*trackLabelText.Coords());
+        SDL_RenderTexture(rend, trackLabelText.Texture(), nullptr, &fr);
+        return trackLabelText.Coords()->w;
+    };
+
+    const auto& history = worldscores::TournamentHistory();
+    const auto st = worldscores::BoardStatus();
+    if (st == worldscores::Status::Loading && history.empty()) {
+        text("Loading tournament results...", 220, 180, menulist::kMuted, 14);
+        return;
+    }
+    if (st == worldscores::Status::Failed && history.empty()) {
+        text(worldscores::LastError().empty() ? "Couldn't load tournament results." : worldscores::LastError(),
+             160, 180, menulist::kMuted, 13);
+        return;
+    }
+    text("LATEST 20 TOURNAMENT RESULTS", 206, 72, menulist::kGold, 13, TTF_STYLE_BOLD);
+    if (history.empty()) {
+        text("No completed tournaments yet.", 220, 180, menulist::kMuted, 14);
+        return;
+    }
+    const size_t shown = std::min<size_t>(history.size(), 20);
+    for (size_t i = 0; i < shown; ++i) {
+        const auto& h = history[i];
+        const int col = static_cast<int>(i / 10);
+        const int row = static_cast<int>(i % 10);
+        const int x = 18 + col * 308;
+        const int y = 96 + row * 29;
+        SDL_SetRenderDrawBlendMode(rend, SDL_BLENDMODE_BLEND);
+        menulist::SetDrawColor(rend, row % 2 ? menulist::kRowStripe : menulist::kDialogFill, 200);
+        SDL_FRect r{static_cast<float>(x), static_cast<float>(y), 296.0f, 25.0f};
+        SDL_RenderFillRect(rend, &r);
+        menulist::SetDrawColor(rend, i == 0 ? menulist::kGold : menulist::kRowRim, 220);
+        SDL_RenderRect(rend, &r);
+        std::string label = "#" + std::to_string(h.id) + " " + (h.champion.empty() ? "—" : h.champion);
+        if (!h.runnerUp.empty()) label += " vs " + h.runnerUp;
+        label += " · " + std::to_string(h.count) + "p";
+        text(label, x + 7, y + 4, i == 0 ? menulist::kGold : menulist::kText, 12);
     }
 }
 
@@ -987,6 +1093,7 @@ void HighscoreManager::RenderWorldBoard() {
 }
 
 int HighscoreManager::SelectableCount(int column) const {
+    if (viewTournaments) return 0;
     if (!viewWorld) return column ? 0 : (int)ShownLocal(gameSettings->scoreTracks()).size();
     return (int)WorldColumn(viewPoints, gameSettings->scoreTracks(), column).size();
 }
@@ -1025,6 +1132,7 @@ void HighscoreManager::MoveSelection(SDL_Keycode key) {
 }
 
 bool HighscoreManager::TapRow(float lx, float ly) {
+    if (viewTournaments) return false;
     auto hit = [&](const SDL_Rect& r) { return lx >= r.x && lx < r.x + r.w && ly >= r.y && ly < r.y + r.h; };
     for (int c = 0; c < (viewWorld ? 2 : 1); ++c) {
         const int n = SelectableCount(c);
@@ -1056,6 +1164,34 @@ void HighscoreManager::SelectLocalEntry(const HighscoreData* entry) {
 }
 
 void HighscoreManager::HandleTap(float lx, float ly) {
+    if (showingPlayerStats) {
+        showingPlayerStats = false;
+        worldscores::ClearPlayerStats();
+        AudioMixer::Instance()->PlaySFX("cancel");
+        return;
+    }
+    if (viewTournaments) {
+        const auto& history = worldscores::TournamentHistory();
+        const size_t shown = std::min<size_t>(history.size(), 20);
+        for (size_t i = 0; i < shown; ++i) {
+            const int x = 18 + static_cast<int>(i / 10) * 308;
+            const int y = 96 + static_cast<int>(i % 10) * 29;
+            if (lx >= x && lx < x + 296 && ly >= y && ly < y + 25) {
+                if (!history[i].champion.empty()) OpenPlayerStats(history[i].champion);
+                return;
+            }
+        }
+    }
+    if (viewWorld && !viewTournaments && rowSelect) {
+        const SDL_Rect& box = kWorldDetailsBox;
+        if (lx >= box.x && lx < box.x + box.w && ly >= box.y && ly < box.y + box.h) {
+            const auto col = WorldColumn(viewPoints, gameSettings->scoreTracks(), selColumn);
+            if (selIndex >= 0 && selIndex < (int)col.size()) {
+                OpenPlayerStats(col[selIndex].name);
+                return;
+            }
+        }
+    }
     if (TapScoreTrackTab(lx, ly) || TapWorldControls(lx, ly) || TapRow(lx, ly)) return;
     const SDL_Rect& back = menulist::kBackBtn;
     const bool onBack = lx >= back.x && lx < back.x + back.w && ly >= back.y && ly < back.y + back.h;
@@ -1277,6 +1413,22 @@ void HighscoreManager::HandleInput(SDL_Event *e){
             if(e->key.repeat) break;
             if (!awaitKeyType && curMode == 0) {
                 const SDL_Keycode k = e->key.key;
+                if (showingPlayerStats) {
+                    if (k == SDLK_ESCAPE || k == SDLK_AC_BACK || k == SDLK_RETURN ||
+                        k == SDLK_SPACE || k == SDLK_KP_ENTER) {
+                        showingPlayerStats = false;
+                        worldscores::ClearPlayerStats();
+                        AudioMixer::Instance()->PlaySFX("cancel");
+                    }
+                    break;
+                }
+                if (viewWorld && !viewTournaments && rowSelect && k == SDLK_P) {
+                    const auto col = WorldColumn(viewPoints, gameSettings->scoreTracks(), selColumn);
+                    if (selIndex >= 0 && selIndex < (int)col.size()) {
+                        OpenPlayerStats(col[selIndex].name);
+                        break;
+                    }
+                }
                 if (rowSelect) {
                     // Picking a row takes the arrows; these put it away.
                     if (k == SDLK_UP || k == SDLK_DOWN || k == SDLK_LEFT || k == SDLK_RIGHT) {
@@ -1406,6 +1558,7 @@ void HighscoreManager::HandleInput(SDL_Event *e){
 }
 
 bool HighscoreManager::TapScoreTrackTab(float lx, float ly) {
+    if (viewTournaments) return false;
     for (int track = 0; track < 2; track++) {
         SDL_Rect box = ScoreTrackTabRect(track);
         if (lx >= box.x && lx < box.x + box.w && ly >= box.y && ly < box.y + box.h) {
