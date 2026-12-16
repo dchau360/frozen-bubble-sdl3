@@ -40,10 +40,10 @@ The host chooses one of three attack settings for the room:
 
 - **On** is the original game: everything you earn is sent, everything sent at
   you lands.
-- **Blockable** lets your own pops pay off attacks still queued against you
-  before the rest is sent on. Blocking never builds up credit: cancel more
+- **Cancelable** lets your own pops pay off attacks still queued against you
+  before the rest is sent on. Cancelling never builds up credit: cancel more
   than you owe and the extra is simply lost. Bubbles that have already started
-  falling cannot be blocked.
+  falling cannot be cancelled.
 - **Off** means nobody attacks anybody, which turns the round into a pure race.
 
 ### Who gets hit

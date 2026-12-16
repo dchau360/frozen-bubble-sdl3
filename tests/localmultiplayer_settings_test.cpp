@@ -297,7 +297,7 @@ int main() {
     rendered = MainMenuTestAccess::RenderAttackMode(*menu, AttackMode::Off);
     CHECK(rendered.find("Attack bubbles: OFF") != std::string::npos);
     rendered = MainMenuTestAccess::RenderAttackMode(*menu, AttackMode::Canceling);
-    CHECK(rendered.find("Attack bubbles: Blockable") != std::string::npos);
+    CHECK(rendered.find("Attack bubbles: Cancelable") != std::string::npos);
 
     MainMenuTestAccess::SelectAttackRow(*menu, AttackMode::On);
     CHECK(MainMenuTestAccess::PressKey(*menu, SDLK_RIGHT));
@@ -310,7 +310,7 @@ int main() {
     CHECK(MainMenuTestAccess::CurrentAttackMode(*menu) == AttackMode::Off);
 
     // Clear Mode forces attacks off and restores the previous choice on the
-    // way back out -- including Blockable, which the old boolean could not hold.
+    // way back out -- including Cancelable, which the old boolean could not hold.
     MainMenuTestAccess::SelectAttackRow(*menu, AttackMode::Canceling);
     MainMenuTestAccess::SelectModeRowBefore(*menu, GameMode::Clear);
     CHECK(MainMenuTestAccess::PressKey(*menu, SDLK_RIGHT));
