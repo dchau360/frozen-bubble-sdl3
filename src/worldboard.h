@@ -9,7 +9,9 @@
 // (protocol 1.7, see server/hiscores.h):
 //
 //   <week_start> <alltime> <week> <me> [<alltime_days> <week_days>
-//                                         <alltime_shots> <week_shots>]
+//                                         <alltime_shots> <week_shots>
+//                                         <alltime_versions> <week_versions>
+//                                         <alltime_os> <week_os>]
 //
 // each list "nick#tag=level/time_ms/points[/CC],..." or "-" (CC the player's
 // country, when the server has one), me
@@ -18,7 +20,9 @@
 // The day lists, "N,N,..." UTC day indexes in the same order as
 // alltime/week (0 = from before the server kept them) or "-", fill
 // Entry::day; the shot lists, the same shape (0 = not counted), fill
-// Entry::shots.
+// Entry::shots; the version lists ("v2.4.173,-,..."), fill Entry::version
+// ("-" becomes ""); the OS lists ("macOS-27.0.1,-,..."), fill Entry::os
+// ("-" becomes "").
 // Kept free of SDL and networking so it can be tested alone.
 struct WorldBoard {
     struct Entry {
@@ -30,6 +34,8 @@ struct WorldBoard {
         std::string country;  // ISO alpha-2, or "" when the player has none
         int shots = 0;  // shots the run took; 0 = not counted (older game or server)
         int day = 0;    // UTC day index (days since 1970-01-01) it was set; 0 = unknown
+        std::string version;  // game version (e.g. "v2.4.173"); "" = unknown
+        std::string os;       // OS version token (e.g. "macOS-27.0.1"); "" = unknown
     };
     struct Mine {
         int rank = 0, level = 0, timeMs = 0, points = 0;  // all zero: no run in that scope

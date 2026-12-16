@@ -31,6 +31,8 @@ typedef struct {
         int points;   /* most-points boards only */
         int day;      /* UTC day index the run was set, 0 = from before v4 */
         int shots;    /* shots the run had taken, 0 = not counted (before v5) */
+        char version[HISCORE_VERSION_LEN];  /* game version, "" = unknown (before v6) */
+        char os[HISCORE_OS_LEN];            /* OS version token, "" = unknown (before v6) */
 } Run;
 
 typedef struct {
@@ -93,16 +95,18 @@ static void save(void)
                 g_free(tmp);
                 return;
         }
-        fprintf(f, "v5 %ld\n", week_start_day);
+        fprintf(f, "v6 %ld\n", week_start_day);
         g_hash_table_iter_init(&iter, table);
         while (g_hash_table_iter_next(&iter, &key, &value)) {
                 HiscoreLine* hl = value;
                 fprintf(f, "%s %s %s", (const char*)key, hl->nick, hl->country[0] ? hl->country : "-");
                 for (s = 0; s < 2; s++)
                         for (b = 0; b < HISCORE_BOARDS; b++)
-                                fprintf(f, " %d %d %d %d %d", hl->best[s][b].level,
+                                fprintf(f, " %d %d %d %d %d %s %s", hl->best[s][b].level,
                                         hl->best[s][b].time_ms, hl->best[s][b].points,
-                                        hl->best[s][b].day, hl->best[s][b].shots);
+                                        hl->best[s][b].day, hl->best[s][b].shots,
+                                        hl->best[s][b].version[0] ? hl->best[s][b].version : "-",
+                                        hl->best[s][b].os[0] ? hl->best[s][b].os : "-");
                 fputc('\n', f);
         }
         if (ferror(f) != 0 || fclose(f) != 0 || rename(tmp, file_path) != 0)
@@ -135,8 +139,8 @@ void hiscore_init(void)
         const char* explicit_path = getenv("FB_SERVER_HISCORE_FILE");
         const char* home = getenv("HOME");
         FILE* f;
-        char buf[1024];
-        int loaded = 0, version = 5;
+        char buf[2048];
+        int loaded = 0, version = 6;
 
         table = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
         if (explicit_path && *explicit_path)
@@ -170,18 +174,23 @@ void hiscore_init(void)
         f = fopen(file_path, "r");
         if (!f)
                 return;
-        /* Header "v5 <week_start_day>", then per account "<id> <nick>
-         * <country or ->" and "<level> <time_ms> <points> <day> <shots>" for
-         * every board (0-3, see hiscores.h), all-time first, then this week,
-         * day being the UTC day index the run was set. A "v4" file is the
-         * same without the shots, "v3" also without the days, "v2" also
+        /* Header "v6 <week_start_day>", then per account "<id> <nick>
+         * <country or ->" and "<level> <time_ms> <points> <day> <shots>
+         * <version or -> <os or ->" for every board (0-3, see hiscores.h),
+         * all-time first, then this week, day being the UTC day index the run
+         * was set. A "v5" file is the same without the version and OS, "v4"
+         * also without the shots, "v3" also without the days, "v2" also
          * without the country; a "v1" file
          * (furthest-level boards only, "<level> <time_ms>" for kb/mouse
          * all-time then week) loads into boards 0 and 1. */
         if (fgets(buf, sizeof(buf), f)) {
                 long ws;
-                if (sscanf(buf, "v5 %ld", &ws) == 1)
+                if (sscanf(buf, "v6 %ld", &ws) == 1)
                         week_start_day = ws;
+                else if (sscanf(buf, "v5 %ld", &ws) == 1) {
+                        week_start_day = ws;
+                        version = 5;
+                }
                 else if (sscanf(buf, "v4 %ld", &ws) == 1) {
                         week_start_day = ws;
                         version = 4;
@@ -200,11 +209,15 @@ void hiscore_init(void)
         }
         while (fgets(buf, sizeof(buf), f)) {
                 char id[64], nick[64], country[64] = "-";
+                char vers[2 * HISCORE_BOARDS][HISCORE_VERSION_LEN];
+                char oss[2 * HISCORE_BOARDS][HISCORE_OS_LEN];
                 int v[2 * HISCORE_BOARDS * 5], i, used, n = 0;
                 const int per = version >= 5 ? 5 : version == 4 ? 4 : 3;
                 const int want = version == 1 ? 8 : 2 * HISCORE_BOARDS * per;
                 const char* p;
                 HiscoreLine* hl;
+                memset(vers, 0, sizeof(vers));
+                memset(oss, 0, sizeof(oss));
                 if (sscanf(buf, "%63s %63s%n", id, nick, &used) != 2)
                         continue;
                 p = buf + used;
@@ -213,12 +226,32 @@ void hiscore_init(void)
                                 continue;
                         p += used;
                 }
-                while (n < want && sscanf(p, "%d%n", &v[n], &used) == 1) {
-                        p += used;
-                        n++;
+                if (version >= 6) {
+                        int ok = 1;
+                        for (i = 0; i < 2 * HISCORE_BOARDS; i++) {
+                                char vbuf[64], obuf[64];
+                                if (sscanf(p, "%d %d %d %d %d %63s %63s%n",
+                                           &v[i * 5], &v[i * 5 + 1], &v[i * 5 + 2],
+                                           &v[i * 5 + 3], &v[i * 5 + 4], vbuf, obuf, &used) != 7) {
+                                        ok = 0;
+                                        break;
+                                }
+                                p += used;
+                                if (hiscore_version_ok(vbuf))
+                                        snprintf(vers[i], sizeof(vers[i]), "%s", vbuf);
+                                if (hiscore_os_ok(obuf))
+                                        snprintf(oss[i], sizeof(oss[i]), "%s", obuf);
+                        }
+                        if (!ok) continue;
+                        n = want;
+                } else {
+                        while (n < want && sscanf(p, "%d%n", &v[n], &used) == 1) {
+                                p += used;
+                                n++;
+                        }
+                        if (n != want)
+                                continue;
                 }
-                if (n != want)
-                        continue;
                 hl = g_new0(HiscoreLine, 1);
                 snprintf(hl->nick, sizeof(hl->nick), "%s", nick);
                 if (hiscore_country_ok(country))
@@ -236,6 +269,10 @@ void hiscore_init(void)
                                 r->points = v[i * per + 2];
                                 r->day = per >= 4 ? v[i * per + 3] : 0;
                                 r->shots = per >= 5 ? v[i * per + 4] : 0;
+                                if (version >= 6) {
+                                        snprintf(r->version, sizeof(r->version), "%s", vers[i]);
+                                        snprintf(r->os, sizeof(r->os), "%s", oss[i]);
+                                }
                         }
                 }
                 g_hash_table_replace(table, g_strdup(id), hl);
@@ -317,13 +354,40 @@ int hiscore_implausible(int board, int level, int time_ms, int points, int shots
         return 0;
 }
 
+static int token_ok(const char* v, size_t maxlen)
+{
+        size_t i, n;
+        if (!v || !*v) return 0;
+        if (v[0] == '-' && v[1] == '\0') return 0;
+        n = strlen(v);
+        if (n >= maxlen) return 0;
+        for (i = 0; i < n; i++) {
+                char c = v[i];
+                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                      (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+                      c == '+' || c == '-'))
+                        return 0;
+        }
+        return 1;
+}
+
+int hiscore_version_ok(const char* v)
+{
+        return token_ok(v, HISCORE_VERSION_LEN);
+}
+
+int hiscore_os_ok(const char* s)
+{
+        return token_ok(s, HISCORE_OS_LEN);
+}
+
 int hiscore_country_ok(const char* c)
 {
         return c && c[0] >= 'A' && c[0] <= 'Z' && c[1] >= 'A' && c[1] <= 'Z' && c[2] == '\0';
 }
 
 int hiscore_submit(const char* id, const char* nick, const char* country, int board, int level,
-                   int time_ms, int points, int shots)
+                   int time_ms, int points, int shots, const char* version, const char* os)
 {
         HiscoreLine* hl;
         Run run;
@@ -359,11 +423,16 @@ int hiscore_submit(const char* id, const char* nick, const char* country, int bo
                 memcpy(hl->country, country, 3);
                 improved = 1;
         }
+        memset(&run, 0, sizeof(run));
         run.level = level;
         run.time_ms = time_ms;
         run.points = points;
         run.day = (int)day_index(time(NULL));
         run.shots = shots;
+        if (hiscore_version_ok(version))
+                snprintf(run.version, sizeof(run.version), "%s", version);
+        if (hiscore_os_ok(os))
+                snprintf(run.os, sizeof(run.os), "%s", os);
         for (s = 0; s < 2; s++) {
                 Run* cur = &hl->best[s][board];
                 if (cur->level == 0 || better(board, &run, cur)) {
@@ -489,19 +558,34 @@ static void side_append(char** list, size_t sz, size_t* len, int first, int v)
                 *len += (size_t)d;
 }
 
+static void side_append_str(char** list, size_t sz, size_t* len, int first, const char* s)
+{
+        int d;
+        if (!*list || !sz) return;
+        d = snprintf(*list + *len, sz - *len, "%s%s", first ? "" : ",", (s && *s) ? s : "-");
+        if (d < 0 || (size_t)d >= sz - *len) {
+                (*list)[0] = '\0';
+                *list = NULL;
+        } else
+                *len += (size_t)d;
+}
+
 void hiscore_top_csv(int board, enum hiscore_scope scope, int n, char* out, size_t outsz,
-                     char* days, size_t dayssz, char* shots, size_t shotssz)
+                     char* days, size_t dayssz, char* shots, size_t shotssz,
+                     char* versions, size_t versionssz, char* os_list, size_t os_sz)
 {
         GHashTableIter iter;
         gpointer key, value;
         Entry* entries;
         guint size, used = 0, i;
-        size_t len = 0, dlen = 0, slen = 0;
+        size_t len = 0, dlen = 0, slen = 0, vlen = 0, olen = 0;
 
         if (outsz == 0) return;
         out[0] = '\0';
         if (days && dayssz) days[0] = '\0';
         if (shots && shotssz) shots[0] = '\0';
+        if (versions && versionssz) versions[0] = '\0';
+        if (os_list && os_sz) os_list[0] = '\0';
         if (!table || n <= 0 || board < 0 || board >= HISCORE_BOARDS) return;
         rollover_if_needed();
         refresh_bans();
@@ -550,6 +634,8 @@ void hiscore_top_csv(int board, enum hiscore_scope scope, int n, char* out, size
                 len += (size_t)w;
                 side_append(&days, dayssz, &dlen, i == 0, entries[i].run.day);
                 side_append(&shots, shotssz, &slen, i == 0, entries[i].run.shots);
+                side_append_str(&versions, versionssz, &vlen, i == 0, entries[i].run.version);
+                side_append_str(&os_list, os_sz, &olen, i == 0, entries[i].run.os);
         }
         g_free(entries);
 }

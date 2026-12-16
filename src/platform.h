@@ -84,6 +84,13 @@ bool ReplaceFileAtomically(const std::string& tempPath,
 // with no letter here must add one on both sides rather than inventing one.
 char PlatformTag();
 
+// Compact OS version token safe for CSV and whitespace-delimited protocol
+// messages (1..23 chars of [A-Za-z0-9._+-], e.g. "macOS-27.0.1", "iOS-18.2",
+// "Win-10.0.26100", "Android-14", "Linux-6.8.0", "Web").
+const std::string& OsVersion();
+// Human-readable form of an OS version token (replaces '-' with ' ').
+std::string FormatOsVersion(const std::string& os);
+
 // True when SDL has registered at least one touch device. This is how the game
 // tells an Android phone or tablet from an Android TV box: one APK serves both,
 // and several defaults are opposite between them (aim mode, screen

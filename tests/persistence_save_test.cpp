@@ -336,13 +336,16 @@ int main() {
     CHECK(manager->CheckAndAddScore(18, 9.0f, HighscoreManager::InputMethod::Keyboard, 57));
     CHECK(csvHasLevelAndTime(scorePath, 18, 9.0f));
     CHECK(countCsvRows(scorePath) == 3);
-    // The run's shots are its row's fifth field.
+    // The run's shots are its row's fifth field, APP_VERSION is the sixth,
+    // and OsVersion() is the seventh.
     {
         std::ifstream in(scorePath);
         std::string line;
         bool found = false;
+        const std::string suffix = std::string(",57,") + APP_VERSION + "," + OsVersion();
         while (std::getline(in, line))
-            if (line.rfind("18,", 0) == 0 && line.size() > 3 && line.compare(line.size() - 3, 3, ",57") == 0)
+            if (line.rfind("18,", 0) == 0 && line.size() > suffix.size() &&
+                line.compare(line.size() - suffix.size(), suffix.size(), suffix) == 0)
                 found = true;
         CHECK(found);
     }

@@ -17,6 +17,7 @@
 #include <SDL3/SDL.h>
 
 #include "gamesettings.h"
+#include "platform.h"
 #include "playeraccount.h"
 #include "worldscores.h"
 #include "test_ports.h"
@@ -97,6 +98,8 @@ int main(int argc, char** argv) {
         CHECK(mouse.alltime[0].name == shown);
         CHECK(mouse.alltime[0].level == 12 && mouse.alltime[0].timeMs == 80000);
         CHECK(mouse.alltime[0].shots == 140);
+        CHECK(mouse.alltime[0].version == APP_VERSION);
+        CHECK(mouse.alltime[0].os == OsVersion());
     }
     CHECK(mouse.hasMine && mouse.myAlltime.rank == 1 && mouse.myWeek.rank == 1);
     CHECK(worldscores::Board(0).alltime.empty());
@@ -104,7 +107,8 @@ int main(int argc, char** argv) {
     CHECK(mousePoints.alltime.size() == 1);
     if (!mousePoints.alltime.empty())
         CHECK(mousePoints.alltime[0].points == 9000 && mousePoints.alltime[0].level == 12 &&
-              mousePoints.alltime[0].shots == 140);
+              mousePoints.alltime[0].shots == 140 && mousePoints.alltime[0].version == APP_VERSION &&
+              mousePoints.alltime[0].os == OsVersion());
     CHECK(mousePoints.hasMine && mousePoints.myAlltime.points == 9000);
     CHECK(worldscores::Board(worldscores::BoardIndex(true, 0)).alltime.empty());
 

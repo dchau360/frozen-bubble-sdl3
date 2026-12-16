@@ -37,9 +37,13 @@ class HiscoreTest(WeeklyTestBase):
         got += recv_until(sock, b"\n", timeout=0.5)
         return got.decode().split(token, 1)[1].strip()
 
-    def submit(self, sock, board, level, ms, nick, points=0, shots=None):
-        """shots None: the pre-shots form, with no shots field at all."""
+    def submit(self, sock, board, level, ms, nick, points=0, shots=None, version=None, os=None):
+        """shots None: pre-shots; version None: pre-version; os None: pre-os."""
         tail = "" if shots is None else f" {shots}"
+        if version is not None:
+            tail = f" {0 if shots is None else shots} {version}"
+            if os is not None:
+                tail += f" {os}"
         return self.ask(sock, f"FB/1.3 HISCORE {board} {level} {ms} {points} {nick}{tail}",
                         "HISCORE: ")
 
@@ -54,16 +58,30 @@ class HiscoreTest(WeeklyTestBase):
     def days(self, sock, board):
         """The (alltime, week) day lists: the UTC day each listed run was set."""
         f = self.board_fields(sock, board)
-        self.assertEqual(len(f), 8)
+        self.assertEqual(len(f), 12)
         split = lambda v: [] if v == "-" else [int(d) for d in v.split(",")]
         return split(f[4]), split(f[5])
 
     def shots(self, sock, board):
         """The (alltime, week) shot lists: the shots each listed run took."""
         f = self.board_fields(sock, board)
-        self.assertEqual(len(f), 8)
+        self.assertEqual(len(f), 12)
         split = lambda v: [] if v == "-" else [int(d) for d in v.split(",")]
         return split(f[6]), split(f[7])
+
+    def versions(self, sock, board):
+        """The (alltime, week) version lists: the game version each run was set on."""
+        f = self.board_fields(sock, board)
+        self.assertEqual(len(f), 12)
+        split = lambda v: [] if v == "-" else v.split(",")
+        return split(f[8]), split(f[9])
+
+    def os_versions(self, sock, board):
+        """The (alltime, week) OS version lists: the OS token each run was set on."""
+        f = self.board_fields(sock, board)
+        self.assertEqual(len(f), 12)
+        split = lambda v: [] if v == "-" else v.split(",")
+        return split(f[10]), split(f[11])
 
     def test_needs_a_signed_in_account(self):
         self.start()
@@ -370,10 +388,10 @@ class HiscoreTest(WeeklyTestBase):
         self.submit(a, 0, 20, 100000, "alice")
         self.assertEqual(self.days(a, 0)[0], [0, today()])
         self.assertEqual(self.days(a, 2), ([], []))
-        # Saved as v5 and read back.
+        # Saved as v6 and read back.
         self.server.kill()
         self.server.wait(timeout=5)
-        self.assertTrue(self.hiscore_file.read_text().startswith("v5 "))
+        self.assertTrue(self.hiscore_file.read_text().startswith("v6 "))
         self.start()
         self.assertEqual(self.days(self.session(), 0), ([0, today()], [0, today()]))
 
@@ -401,12 +419,42 @@ class HiscoreTest(WeeklyTestBase):
         # the game's level boards show them.
         self.submit(a, 2, 5, 60000, "alice", 7000, shots=90)
         self.assertEqual(self.shots(a, 2), ([90], [90]))
-        # Saved as v5 and read back.
+        # Saved as v6 and read back.
         self.server.kill()
         self.server.wait(timeout=5)
-        self.assertTrue(self.hiscore_file.read_text().startswith("v5 "))
+        self.assertTrue(self.hiscore_file.read_text().startswith("v6 "))
         self.start()
         self.assertEqual(self.shots(self.session(), 0), ([0, 300, 0], [0, 300, 0]))
+
+    def test_each_run_carries_its_version(self):
+        # A v5 file: no version yet, so its runs come back as "-".
+        self.hiscore_file.write_text(
+            f"v5 {monday_of(today())}\n{self.acct.id('bob')} bob - "
+            + " ".join([f"50 500000 0 {today()} 200", "0 0 0 0 0", "0 0 0 0 0", "0 0 0 0 0"] * 2) + "\n")
+        self.start()
+        a, c = self.session("alice"), self.session("carol")
+        self.assertTrue(self.submit(a, 0, 30, 100000, "alice", shots=240, version="v2.4.173", os="macOS-27.0.1").startswith("OK"))
+        self.assertTrue(self.submit(c, 0, 20, 100000, "carol").startswith("OK"))
+        self.assertEqual(self.versions(a, 0), (["-", "v2.4.173", "-"], ["-", "v2.4.173", "-"]))
+        self.assertEqual(self.os_versions(a, 0), (["-", "macOS-27.0.1", "-"], ["-", "macOS-27.0.1", "-"]))
+        # A worse run with a newer version changes nothing; a better one updates both.
+        self.submit(a, 0, 25, 100000, "alice", shots=100, version="v2.5.0", os="Linux-6.12")
+        self.assertEqual(self.versions(a, 0)[0], ["-", "v2.4.173", "-"])
+        self.assertEqual(self.os_versions(a, 0)[0], ["-", "macOS-27.0.1", "-"])
+        self.submit(a, 0, 31, 100000, "alice", shots=300, version="v2.5.0", os="Linux-6.12")
+        self.assertEqual(self.versions(a, 0)[0], ["-", "v2.5.0", "-"])
+        self.assertEqual(self.os_versions(a, 0)[0], ["-", "Linux-6.12", "-"])
+        # Invalid version/os shape is dropped to "-" rather than failing the run.
+        self.assertTrue(self.submit(c, 0, 21, 100000, "carol", shots=25, version="bad,ver", os="bad,os").startswith("OK"))
+        self.assertEqual(self.versions(a, 0)[0], ["-", "v2.5.0", "-"])
+        self.assertEqual(self.os_versions(a, 0)[0], ["-", "Linux-6.12", "-"])
+        # Saved as v6 and read back.
+        self.server.kill()
+        self.server.wait(timeout=5)
+        self.assertTrue(self.hiscore_file.read_text().startswith("v6 "))
+        self.start()
+        self.assertEqual(self.versions(self.session(), 0), (["-", "v2.5.0", "-"], ["-", "v2.5.0", "-"]))
+        self.assertEqual(self.os_versions(self.session(), 0), (["-", "Linux-6.12", "-"], ["-", "Linux-6.12", "-"]))
 
     def test_fewer_shots_than_levels_is_refused(self):
         self.start()
