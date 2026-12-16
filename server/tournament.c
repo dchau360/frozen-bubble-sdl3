@@ -161,8 +161,8 @@ void tournament_player_stats(const char *nick, int *wins, int *runner_ups) {
     if (runner_ups) *runner_ups = 0;
     if (!nick || !*nick) return;
     for (int i = 0; i < history_count; ++i) {
-        if (wins && history[i].champion[0] && strcmp(history[i].champion, nick) == 0) ++(*wins);
-        if (runner_ups && history[i].runner_up[0] && strcmp(history[i].runner_up, nick) == 0) ++(*runner_ups);
+        if (wins && history[i].champion[0] && g_ascii_strcasecmp(history[i].champion, nick) == 0) ++(*wins);
+        if (runner_ups && history[i].runner_up[0] && g_ascii_strcasecmp(history[i].runner_up, nick) == 0) ++(*runner_ups);
     }
 }
 

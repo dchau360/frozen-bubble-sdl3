@@ -367,8 +367,8 @@ int weekly_player_stats_by_tag(const char* query, char* out_nick, size_t out_nic
         while (g_hash_table_iter_next(&iter, &key, &value)) {
                 const char* id = key;
                 const WeeklyLine* wl = value;
-                if (strcmp(wl->nick, want_nick) != 0) continue;
-                if (want_tag[0] && strncmp(id, want_tag, strlen(want_tag)) != 0) continue;
+                if (g_ascii_strcasecmp(wl->nick, want_nick) != 0) continue;
+                if (want_tag[0] && g_ascii_strncasecmp(id, want_tag, strlen(want_tag)) != 0) continue;
                 if (!best_wl ||
                     wl->lifetime[WEEKLY_WINS] > best_wl->lifetime[WEEKLY_WINS] ||
                     (wl->lifetime[WEEKLY_WINS] == best_wl->lifetime[WEEKLY_WINS] &&
