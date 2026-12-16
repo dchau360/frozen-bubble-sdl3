@@ -34,6 +34,8 @@ struct Run {
     int timeMs = 0;
     int points = 0;  // most-points boards only
     int shots = 0;   // shots the run had taken (0 = not counted)
+    std::string version;  // game version (e.g. APP_VERSION); empty = unknown
+    std::string os;       // OS version token (e.g. OsVersion()); empty = unknown
 };
 
 // The server's order (hiscores.c better()): points first on a most-points
@@ -87,17 +89,17 @@ void LoadPending() {
     pendingLoaded = true;
 #ifndef FROZEN_BUBBLE_TEST_ACCESS
     if (testMode) return;
-    // "<board> <level> <timeMs> <points> <shots>" per line; a line without
-    // points (written before the most-points boards) is a furthest-level
-    // run, one without shots is from before they were counted.
+    // "<board> <level> <timeMs> <points> <shots> <version> <os>" per line;
+    // older lines without trailing fields still load with empty defaults.
     std::ifstream in(PendingPath());
     std::string line;
     while (std::getline(in, line)) {
         int board, level, timeMs, points = 0, shots = 0;
-        if (std::sscanf(line.c_str(), "%d %d %d %d %d", &board, &level, &timeMs, &points, &shots) < 3) continue;
+        char ver[32] = "", os[32] = "";
+        if (std::sscanf(line.c_str(), "%d %d %d %d %d %31s %31s", &board, &level, &timeMs, &points, &shots, ver, os) < 3) continue;
         if (board >= 0 && board < kBoards && level > 0 && timeMs > 0 &&
             (board >= kTracks ? points > 0 : points == 0))
-            pending[board] = {level, timeMs, points, shots > 0 ? shots : 0};
+            pending[board] = {level, timeMs, points, shots > 0 ? shots : 0, ver, os};
     }
 #endif
 }
@@ -112,9 +114,15 @@ void SavePending() {
         std::ofstream out(tmpPath, std::ios::trunc);
         if (!out) return;
         for (int b = 0; b < kBoards; ++b)
-            if (pending[b].level > 0)
+            if (pending[b].level > 0) {
                 out << b << ' ' << pending[b].level << ' ' << pending[b].timeMs << ' ' << pending[b].points
-                    << ' ' << pending[b].shots << '\n';
+                    << ' ' << pending[b].shots;
+                if (!pending[b].version.empty()) {
+                    out << ' ' << pending[b].version;
+                    if (!pending[b].os.empty()) out << ' ' << pending[b].os;
+                }
+                out << '\n';
+            }
         out.flush();
         if (!out) return;
     }
@@ -202,9 +210,14 @@ void SendRequests(Session& s) {
         for (int b = 0; b < kBoards; ++b) {
             const Run& r = s.submitting[b];
             if (r.level <= 0) continue;
-            s.Send("FB/1.3 HISCORE " + std::to_string(b) + " " + std::to_string(r.level) +
+            std::string cmd = "FB/1.3 HISCORE " + std::to_string(b) + " " + std::to_string(r.level) +
                               " " + std::to_string(r.timeMs) + " " + std::to_string(r.points) +
-                              " " + nick + " " + std::to_string(r.shots));
+                              " " + nick + " " + std::to_string(r.shots);
+            if (!r.version.empty()) {
+                cmd += " " + r.version;
+                if (!r.os.empty()) cmd += " " + r.os;
+            }
+            s.Send(cmd);
             ++s.awaiting;
         }
     }
@@ -392,7 +405,7 @@ void RecordRun(int track, int level, int timeMs, int shots) {
     if (track < 0 || track >= kTracks || level <= 0 || timeMs <= 0) return;
     if (!SendingEnabled()) return;
     LoadPending();
-    const Run run{level, timeMs, 0, shots > 0 ? shots : 0};
+    const Run run{level, timeMs, 0, shots > 0 ? shots : 0, APP_VERSION, OsVersion()};
     if (pending[track].level <= 0 || Better(track, run, pending[track])) {
         pending[track] = run;
         SavePending();
@@ -404,7 +417,7 @@ void RecordLife(int track, int points, int level, int timeMs, int shots) {
     if (!SendingEnabled()) return;
     LoadPending();
     const int b = BoardIndex(true, track);
-    const Run run{level, timeMs, points, shots > 0 ? shots : 0};
+    const Run run{level, timeMs, points, shots > 0 ? shots : 0, APP_VERSION, OsVersion()};
     if (pending[b].level <= 0 || Better(b, run, pending[b])) {
         pending[b] = run;
         SavePending();

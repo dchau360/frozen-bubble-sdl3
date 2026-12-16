@@ -532,11 +532,12 @@ static void weekly_command(int fd, char* msg_orig)
  * connection for these (AUTH, AUTHSIG, then these, then close), never NICKs,
  * so it never shows up in the lobby or fires a join alert.
  *
- *   HISCORE <board> <level> <time_ms> <points> <nick> [<shots>]
+ *   HISCORE <board> <level> <time_ms> <points> <nick> [<shots> [<version> [<os>]]]
  *     -> HISCORE: OK <alltime_rank> <week_rank> | NOT_SIGNED_IN | INVALID
  *   HISCORES <board>
  *     -> HISCORES: <week_start> <alltime> <week> <me> <alltime_days> <week_days>
- *                  <alltime_shots> <week_shots>
+ *                  <alltime_shots> <week_shots> <alltime_versions> <week_versions>
+ *                  <alltime_os> <week_os>
  *
  * board is 0/1 furthest level (keyboard-gamepad/mouse-touch), 2/3 most
  * points (same tracks); points is 0 on 0/1. Each list is hiscore_top_csv()'s
@@ -558,21 +559,21 @@ static int is_nick_ok(char* nick);
 static void hiscore_command(int fd, char* args, char* msg_orig)
 {
         int board, level, time_ms, points, shots = 0;
-        char name[32];
+        char name[32], version[HISCORE_VERSION_LEN] = "", os[HISCORE_OS_LEN] = "";
         char* line;
         const char* id = account_id(fd);
         if (!id || !*id) {
                 send_line_log(fd, "NOT_SIGNED_IN", msg_orig);
                 return;
         }
-        if (!args || sscanf(args, "%d %d %d %d %31s %d", &board, &level, &time_ms, &points, name,
-                            &shots) < 5
+        if (!args || sscanf(args, "%d %d %d %d %31s %d %15s %23s", &board, &level, &time_ms, &points, name,
+                            &shots, version, os) < 5
             || !is_nick_ok(name)) {
                 send_line_log(fd, "INVALID", msg_orig);
                 return;
         }
         /* The game drops a run on any reply but OK, so these never retry. */
-        switch (hiscore_submit(id, name, country_tag[fd], board, level, time_ms, points, shots)) {
+        switch (hiscore_submit(id, name, country_tag[fd], board, level, time_ms, points, shots, version, os)) {
         case HISCORE_OK:
                 break;
         case HISCORE_IMPLAUSIBLE:
@@ -595,6 +596,8 @@ static void hiscores_command(int fd, char* args, char* msg_orig)
 {
         char alltime[1024], week[1024], me[128], alltime_days[256], week_days[256];
         char alltime_shots[256], week_shots[256];
+        char alltime_versions[256], week_versions[256];
+        char alltime_os[320], week_os[320];
         char* line;
         int board;
         if (!args || sscanf(args, "%d", &board) != 1 || board < 0 || board >= HISCORE_BOARDS) {
@@ -602,14 +605,18 @@ static void hiscores_command(int fd, char* args, char* msg_orig)
                 return;
         }
         hiscore_top_csv(board, HISCORE_ALLTIME, HISCORE_TOP_N, alltime, sizeof(alltime),
-                        alltime_days, sizeof(alltime_days), alltime_shots, sizeof(alltime_shots));
+                        alltime_days, sizeof(alltime_days), alltime_shots, sizeof(alltime_shots),
+                        alltime_versions, sizeof(alltime_versions), alltime_os, sizeof(alltime_os));
         hiscore_top_csv(board, HISCORE_WEEK, HISCORE_TOP_N, week, sizeof(week),
-                        week_days, sizeof(week_days), week_shots, sizeof(week_shots));
+                        week_days, sizeof(week_days), week_shots, sizeof(week_shots),
+                        week_versions, sizeof(week_versions), week_os, sizeof(week_os));
         hiscore_player_csv(account_id(fd), board, me, sizeof(me));
-        line = asprintf_("%ld %s %s %s %s %s %s %s", (long)hiscore_week_start(),
+        line = asprintf_("%ld %s %s %s %s %s %s %s %s %s %s %s", (long)hiscore_week_start(),
                          alltime[0] ? alltime : "-", week[0] ? week : "-", me[0] ? me : "-",
                          alltime_days[0] ? alltime_days : "-", week_days[0] ? week_days : "-",
-                         alltime_shots[0] ? alltime_shots : "-", week_shots[0] ? week_shots : "-");
+                         alltime_shots[0] ? alltime_shots : "-", week_shots[0] ? week_shots : "-",
+                         alltime_versions[0] ? alltime_versions : "-", week_versions[0] ? week_versions : "-",
+                         alltime_os[0] ? alltime_os : "-", week_os[0] ? week_os : "-");
         send_line_log(fd, line, msg_orig);
         free(line);
 }

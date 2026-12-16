@@ -60,6 +60,18 @@ int main() {
     CHECK(WorldBoard::ShotsLabel(0).empty() && WorldBoard::ShotsLabel(1) == "1 shot" &&
           WorldBoard::ShotsLabel(412) == "412 shots");
 
+    // ...and the two version lists after the shots fill each entry's version,
+    // "-" becoming ""; a list that doesn't line up leaves them empty without
+    // costing the board.
+    CHECK(b.Parse("1 a#0001=40/300000/0,b#0002=20/100000/0 b#0002=20/100000/0 - 1,2 2 412,0 77 v2.4.173,- v2.4.172 macOS-27.0.1,- Linux-6.8.0"));
+    CHECK(b.alltime.size() == 2 && b.alltime[0].version == "v2.4.173" && b.alltime[1].version.empty());
+    CHECK(b.week.size() == 1 && b.week[0].version == "v2.4.172");
+    CHECK(b.alltime[0].os == "macOS-27.0.1" && b.alltime[1].os.empty());
+    CHECK(b.week[0].os == "Linux-6.8.0");
+    CHECK(b.Parse("1 a#0001=40/300000/0,b#0002=20/100000/0 b#0002=20/100000/0 - 1,2 2 412,0 77 v2.4.173 - macOS-27.0.1 -"));
+    CHECK(b.alltime[0].version.empty() && b.week[0].version.empty());
+    CHECK(b.alltime[0].os.empty() && b.week[0].os.empty());
+
     // Refused, and the board is left as it was.
     b.Parse("1790380800 x#0000=5/1000/0 - -");
     for (const char* bad : {"", "notanumber - - -", "1 x=5 - -", "1 x=0/5/0 - -", "1 x=5/1000 - -",

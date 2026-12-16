@@ -41,6 +41,8 @@ struct HighscoreData {
     std::string name;
     int picId;
     int shots = 0;  // shots the run took; 0 = from before the game counted them
+    std::string version;  // game version (e.g. "v2.4.173"); "" = unknown
+    std::string os;       // OS version token (e.g. "macOS-27.0.1"); "" = unknown
     TTFText layoutText;
     bool newHighscore = false;
 
@@ -205,9 +207,9 @@ void HighscoreManager::LoadLevelsetHighscores(const char *path, int track) {
                 // once every field has parsed, so a partial row is not stored.
                 try
                 {
-                    // level,name,time,picId[,shots]: the shots field is
-                    // newer, and a game from before it stops reading at
-                    // picId, so the same file works both ways.
+                    // level,name,time,picId[,shots[,version[,os]]]: newer
+                    // fields are appended at the end so older files still load
+                    // and older readers stop at picId.
                     while(std::getline(ss, curChar, ','))
                     {
                         if (task == 0) hs.level = stoi(curChar);
@@ -215,6 +217,8 @@ void HighscoreManager::LoadLevelsetHighscores(const char *path, int track) {
                         else if (task == 2) hs.time = stof(curChar);
                         else if (task == 3) hs.picId = stoi(curChar);
                         else if (task == 4) hs.shots = std::max(0, stoi(curChar));
+                        else if (task == 5) hs.version = curChar;
+                        else if (task == 6) hs.os = curChar;
                         task++;
                     }
                     if (task >= 4) levelsetScores[track].push_back(std::move(hs));
@@ -340,6 +344,8 @@ bool HighscoreManager::CheckAndAddScore(int level, float time, InputMethod metho
     newEntry.time = time;
     newEntry.picId = rand() % 5 + 1;
     newEntry.shots = shots;
+    newEntry.version = APP_VERSION;
+    newEntry.os = OsVersion();
     newEntry.newHighscore = true;
     newEntry.RefreshTextStatus(rend, highscoreFont);
     scores.push_back(std::move(newEntry));
@@ -510,7 +516,12 @@ void HighscoreManager::SaveNewHighscores() {
     for (int track = 0; track < 2; track++) {
         std::ostringstream levelsetStream;
         for (const HighscoreData& a : levelsetScores[track]) {
-            levelsetStream << a.level << "," << a.name << "," << a.time << "," << a.picId << "," << a.shots << "\n";
+            levelsetStream << a.level << "," << a.name << "," << a.time << "," << a.picId << "," << a.shots;
+            if (!a.version.empty()) {
+                levelsetStream << "," << a.version;
+                if (!a.os.empty()) levelsetStream << "," << a.os;
+            }
+            levelsetStream << "\n";
         }
         levelsetContents[track] = levelsetStream.str();
     }
@@ -723,6 +734,8 @@ void HighscoreManager::RenderScoreScreen() {
                                LevelPhrase(s.entry->level) + "  \u00b7  " + s.entry->formatTime();
             if (s.entry->shots > 0) line += "  \u00b7  " + WorldBoard::ShotsLabel(s.entry->shots);
             line += "  \u00b7  " + std::string(kTrackName[s.track]);
+            if (!s.entry->version.empty()) line += "  \u00b7  " + s.entry->version;
+            if (!s.entry->os.empty()) line += "  \u00b7  " + FormatOsVersion(s.entry->os);
             DrawDetailsStrip(kLocalDetailsBox, line, "", s.track, "");
         } else if (ShowsTrack((int)InputMethod::Keyboard)) {
             trackLabelText.UpdateStyle(12, TTF_STYLE_NORMAL);
@@ -900,6 +913,8 @@ void HighscoreManager::RenderWorldBoard() {
             if (!viewPoints && e.shots > 0) line2 += "  \u00b7  " + WorldBoard::ShotsLabel(e.shots);
             line2 += "  \u00b7  " + std::string(kTrackName[e.track]);
             if (e.day > 0) line2 += "  \u00b7  set " + WorldBoard::DateLabel(e.day);
+            if (!e.version.empty()) line2 += "  \u00b7  " + e.version;
+            if (!e.os.empty()) line2 += "  \u00b7  " + FormatOsVersion(e.os);
             DrawDetailsStrip(kWorldDetailsBox, line1, line2, e.track, e.country);
         }
     }
@@ -1230,6 +1245,8 @@ void HighscoreManager::RenderPanel() {
         HighscoreData& d = levelsetScores[pendingHighscoreTrack][i];
         std::string first = LevelPhrase(d.level) + "  \u00b7  " + d.formatTime();
         if (d.shots > 0) first += "  \u00b7  " + WorldBoard::ShotsLabel(d.shots);
+        if (!d.version.empty()) first += "  \u00b7  " + d.version;
+        if (!d.os.empty()) first += "  \u00b7  " + FormatOsVersion(d.os);
         const std::string& line = first;
         const std::string line2 = std::string("#") + std::to_string(i + 1) + " on the " +
                                   kTrackName[pendingHighscoreTrack] + " table";

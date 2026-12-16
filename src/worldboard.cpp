@@ -51,6 +51,20 @@ void ParseSide(const std::string& field, std::vector<WorldBoard::Entry>& list,
     for (size_t i = 0; i < v.size(); ++i) list[i].*member = v[i];
 }
 
+void ParseStringSide(const std::string& field, std::vector<WorldBoard::Entry>& list,
+                     std::string WorldBoard::Entry::*member) {
+    if (field == "-") return;
+    std::vector<std::string> v;
+    std::stringstream ss(field);
+    std::string item;
+    while (std::getline(ss, item, ',')) {
+        if (item.empty()) return;
+        v.push_back(item == "-" ? "" : item);
+    }
+    if (v.size() != list.size()) return;
+    for (size_t i = 0; i < v.size(); ++i) list[i].*member = std::move(v[i]);
+}
+
 }  // namespace
 
 bool WorldBoard::Parse(const std::string& payload) {
@@ -73,15 +87,24 @@ bool WorldBoard::Parse(const std::string& payload) {
         b.myAlltime = {v[0], v[1], v[2], v[3]};
         b.myWeek = {v[4], v[5], v[6], v[7]};
     }
-    // Then the two day lists, then the two shot lists; a server from before
-    // either just stops earlier.
-    std::string allDays, weekDays, allShots, weekShots;
+    // Then the two day lists, then the two shot lists, then the two version
+    // lists, then the two OS lists; a server from before any of them just
+    // stops earlier.
+    std::string allDays, weekDays, allShots, weekShots, allVersions, weekVersions, allOs, weekOs;
     if (ss >> allDays >> weekDays) {
         ParseSide(allDays, b.alltime, &WorldBoard::Entry::day);
         ParseSide(weekDays, b.week, &WorldBoard::Entry::day);
         if (ss >> allShots >> weekShots) {
             ParseSide(allShots, b.alltime, &WorldBoard::Entry::shots);
             ParseSide(weekShots, b.week, &WorldBoard::Entry::shots);
+            if (ss >> allVersions >> weekVersions) {
+                ParseStringSide(allVersions, b.alltime, &WorldBoard::Entry::version);
+                ParseStringSide(weekVersions, b.week, &WorldBoard::Entry::version);
+                if (ss >> allOs >> weekOs) {
+                    ParseStringSide(allOs, b.alltime, &WorldBoard::Entry::os);
+                    ParseStringSide(weekOs, b.week, &WorldBoard::Entry::os);
+                }
+            }
         }
     }
     *this = b;

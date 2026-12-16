@@ -56,6 +56,10 @@
 /* A run's shot count is only range-checked against this (and against one
  * shot per level cleared, in hiscore_implausible()). */
 #define HISCORE_MAX_SHOTS 1000000
+/* Max length (including NUL) of a run's game version string (e.g. "v2.4.173"). */
+#define HISCORE_VERSION_LEN 16
+/* Max length (including NUL) of a run's OS version token (e.g. "macOS-27.0.1"). */
+#define HISCORE_OS_LEN 24
 
 /* hiscore_submit()'s results. */
 #define HISCORE_INVALID 0      /* out of range: a broken or foreign client */
@@ -84,10 +88,13 @@ void hiscore_init(void);
  * whether or not the run beat the account's existing bests, which are kept
  * either way. points must be 0 on a
  * furthest-level board and at least 1 on a most-points one; shots is how
- * many the run took, 0 for a game that doesn't count them. nick must already
+ * many the run took, 0 for a game that doesn't count them; version is the
+ * game version string (e.g. "v2.4.173") or NULL/"" when unknown; os is the
+ * OS version token (e.g. "macOS-27.0.1") or NULL/"" when unknown (invalid
+ * shapes are dropped to "" rather than refusing the run). nick must already
  * have passed is_nick_ok(). Saves to disk when anything improved. */
 int hiscore_submit(const char* id, const char* nick, const char* country, int board, int level,
-                   int time_ms, int points, int shots);
+                   int time_ms, int points, int shots, const char* version, const char* os);
 
 /* 1 if no real run could reach `level` in `time_ms` (or score `points` on a
  * most-points board), by the HISCORE_*_PER_LEVEL limits above, or took fewer
@@ -96,6 +103,13 @@ int hiscore_implausible(int board, int level, int time_ms, int points, int shots
 
 /* 1 if the account id is in the ban file (re-read first if it changed). */
 int hiscore_banned(const char* id);
+
+/* 1 if v is a valid game version string (1..HISCORE_VERSION_LEN-1 of
+ * [A-Za-z0-9._+-], not a lone "-"). */
+int hiscore_version_ok(const char* v);
+/* 1 if s is a valid OS version token (1..HISCORE_OS_LEN-1 of
+ * [A-Za-z0-9._+-], not a lone "-"). */
+int hiscore_os_ok(const char* s);
 
 /* An ISO 3166-1 alpha-2 shape: two capital letters. */
 int hiscore_country_ok(const char* c);
@@ -117,9 +131,12 @@ int hiscore_rank(const char* id, int board, enum hiscore_scope scope);
  * (ties broken by nick), or "" when the board is empty. days, when not NULL,
  * gets the UTC day index each of those runs was set, comma-joined in the same
  * order (0 for a run from before the server kept days); shots, likewise,
- * the shots each run took (0 = not counted). */
+ * the shots each run took (0 = not counted); versions, likewise, the game
+ * version each run was set on ("-" = unknown); os_list, likewise, the OS
+ * version token each run was set on ("-" = unknown). */
 void hiscore_top_csv(int board, enum hiscore_scope scope, int n, char* out, size_t outsz,
-                     char* days, size_t dayssz, char* shots, size_t shotssz);
+                     char* days, size_t dayssz, char* shots, size_t shotssz,
+                     char* versions, size_t versionssz, char* os_list, size_t os_sz);
 
 /* The account's own "arank,alevel,atime,apoints,wrank,wlevel,wtime,wpoints"
  * for a board (all zero where it has no run), or "" when it has no run in

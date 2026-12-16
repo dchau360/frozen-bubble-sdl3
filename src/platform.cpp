@@ -28,11 +28,17 @@
 #include <system_error>
 #if defined(_WIN32) || defined(__MINGW32__)
 #include <windows.h>
+#elif defined(__ANDROID__) || defined(__ANDROID_PORT__)
+#include <sys/system_properties.h>
+#include <unistd.h>
+#include <climits>
 #elif defined(__linux__)
+#include <sys/utsname.h>
 #include <unistd.h>
 #include <climits>
 #elif defined(__APPLE__)
 #include <sys/stat.h>   // probing for an installed <prefix>/share/frozen-bubble
+#include <sys/sysctl.h> // kern.osproductversion, for OsVersion()
 #include <TargetConditionals.h>  // TARGET_OS_IPHONE, for PlatformTag()
 #endif
 
@@ -194,6 +200,85 @@ char PlatformTag() {
 #else
     return 'L';
 #endif
+}
+
+const std::string& OsVersion() {
+    static const std::string cached = []() -> std::string {
+        std::string raw;
+#if defined(__WASM_PORT__)
+        raw = "Web";
+#elif defined(__ANDROID__) || defined(__ANDROID_PORT__)
+        char ver[PROP_VALUE_MAX] = "";
+        if (__system_property_get("ro.build.version.release", ver) > 0 && ver[0] != '\0')
+            raw = std::string("Android-") + ver;
+        else
+            raw = "Android";
+#elif defined(_WIN32) || defined(__MINGW32__)
+        using RtlGetVersionFn = LONG (WINAPI*)(OSVERSIONINFOW*);
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        auto rtlGetVersion = ntdll ? reinterpret_cast<RtlGetVersionFn>(
+            GetProcAddress(ntdll, "RtlGetVersion")) : nullptr;
+        OSVERSIONINFOW vi{};
+        vi.dwOSVersionInfoSize = sizeof(vi);
+        if (rtlGetVersion && rtlGetVersion(&vi) == 0) {
+            char buf[48];
+            snprintf(buf, sizeof(buf), "Win-%lu.%lu.%lu",
+                     static_cast<unsigned long>(vi.dwMajorVersion),
+                     static_cast<unsigned long>(vi.dwMinorVersion),
+                     static_cast<unsigned long>(vi.dwBuildNumber));
+            raw = buf;
+        } else {
+            raw = "Windows";
+        }
+#elif defined(__APPLE__)
+#  if TARGET_OS_IPHONE
+        const char* prefix = "iOS-";
+        const char* fallback = "iOS";
+#  else
+        const char* prefix = "macOS-";
+        const char* fallback = "macOS";
+#  endif
+        char ver[64] = "";
+        size_t len = sizeof(ver);
+        if (sysctlbyname("kern.osproductversion", ver, &len, nullptr, 0) == 0 && ver[0] != '\0')
+            raw = std::string(prefix) + ver;
+        else
+            raw = fallback;
+#elif defined(__linux__)
+        struct utsname u{};
+        if (uname(&u) == 0 && u.release[0] != '\0') {
+            std::string rel = u.release;
+            // Keep leading digits and dots (e.g. "6.8.0" from "6.8.0-45-generic").
+            size_t end = 0;
+            while (end < rel.size() && ((rel[end] >= '0' && rel[end] <= '9') || rel[end] == '.'))
+                ++end;
+            while (end > 0 && rel[end - 1] == '.') --end;
+            raw = end > 0 ? std::string("Linux-") + rel.substr(0, end) : "Linux";
+        } else {
+            raw = "Linux";
+        }
+#else
+        raw = "Unknown";
+#endif
+        std::string out;
+        out.reserve(raw.size());
+        for (char c : raw) {
+            if (out.size() >= 23) break;
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+                c == '+' || c == '-')
+                out.push_back(c);
+        }
+        return out.empty() ? "Unknown" : out;
+    }();
+    return cached;
+}
+
+std::string FormatOsVersion(const std::string& os) {
+    std::string out = os;
+    for (char& c : out)
+        if (c == '-') c = ' ';
+    return out;
 }
 
 #ifdef __WASM_PORT__
