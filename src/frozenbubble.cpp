@@ -1289,6 +1289,14 @@ void FrozenBubble::HandleInput(SDL_Event *e) {
                 wasmLastPressWasTouch = false;
 #endif
             } else {
+                float lx, ly;
+                SDL_RenderCoordinatesFromWindow(renderer, e->button.x, e->button.y, &lx, &ly);
+                if (mainGame->HandleRoyaleCornerTap(lx, ly)) {
+#ifdef __WASM_PORT__
+                    wasmLastPressWasTouch = false;
+#endif
+                    return;
+                }
 #ifdef __WASM_PORT__
                 const bool fromTouch = wasmLastPressWasTouch;
                 wasmLastPressWasTouch = false;
@@ -1364,6 +1372,8 @@ void FrozenBubble::HandleInput(SDL_Event *e) {
             } else if (mainGame->IsGameFinished()) {
                 if (!mainGame->HandleFinishedTap(lx, ly))
                     injectKey(SDLK_RETURN); // tap to continue after round
+            } else if (mainGame->HandleRoyaleCornerTap(lx, ly)) {
+                // Handled by >5P royale pin/target corner tap.
             } else {
                 mainGame->HandleMouseAim(lx, ly);
                 // Released on the strip around the launcher: a skip shot.

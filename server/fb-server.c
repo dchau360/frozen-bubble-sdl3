@@ -30,6 +30,7 @@
 #include "weeklystats.h"
 #include "hiscores.h"
 #include "links.h"
+#include "tournament.h"
 #include "discordalert.h"
 #include "geoip.h"
 #include "log.h"
@@ -65,6 +66,7 @@ int main(int argc, char **argv)
         weekly_init();
         hiscore_init();
         links_init();
+        tournament_history_init();
         setup_signal_handlers();
 
         create_server(argc, argv);

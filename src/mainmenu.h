@@ -689,7 +689,9 @@ private:
     void WeeklyPanelRender();
     bool WeeklyPanelKey(SDL_Event* e);
     bool showingWeekly = false;
+    bool weeklyShowingPlayer = false;
     int weeklySelection = 0;
+    std::vector<std::string> weeklyPlayerNames;
     // "Account code" (mainmenu_account.cpp): full-screen view of this
     // device's anonymous account (playeraccount.h), opened from the Account
     // section of the LAN/NET server lists -- before connecting, since the
@@ -758,6 +760,7 @@ private:
     // (the withdraw-confirmation popup) and from tournamentViewId being 0
     // (the ordinary browse list, which this screen replaces while active).
     bool tournamentConfiguring = false;
+    bool tournamentShowingHistory = false;
     int tournamentViewId = 0, tournamentSelection = 0, tournamentSection = 0;
     std::vector<TournamentAction> tournamentButtons;
     // Local mirror of the ruleset being assembled on that screen, reusing

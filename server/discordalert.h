@@ -168,6 +168,17 @@ void discordalert_fire_match_event(int game_id, const char* champion_nick, int w
 void discordalert_fire_leaderboard_event(int final, long week_start, const char* wins_csv,
                                          const char* losses_csv, const char* popped_csv);
 
+// Tournament lifecycle/progress/result alert (tournament.c). Fired when a
+// tournament is created, started, cancelled, completed, or when a match is
+// decided (complete/forfeit/bye) or disputed. tid is the server's monotonic
+// tournament id, used by the relay to group events into one Discord thread
+// when bot mode is enabled. All strings are sanitized to strip '|' at call
+// time. A no-op when the relay isn't configured.
+void discordalert_fire_tournament_event(int tid, const char* event, int stage,
+                                         int match_id, int count,
+                                         const char* name1, const char* name2,
+                                         const char* score, const char* detail);
+
 // Close the UDP socket. Call once at shutdown, next to stats_cleanup().
 void discordalert_cleanup(void);
 

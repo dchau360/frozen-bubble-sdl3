@@ -560,6 +560,71 @@ def build_match_message(wins, mode, champion, servername):
     return content[:MAX_DISCORD_CONTENT]
 
 
+def build_tournament_message(tid, event, stage, match_id, count, name1, name2, score, detail, servername):
+    """Tournament lifecycle, match progress, disputes, and final results."""
+    servername = _sanitize_display(servername)
+    n1 = _sanitize_display(name1)
+    n2 = _sanitize_display(name2)
+    score = "".join(c for c in score if c.isdigit() or c == "-")[:16]
+    detail = _sanitize_display(detail)
+    ev = event.upper()
+
+    if ev == "CREATED":
+        content = (f"🏆 Tournament **#{tid}** opened by **{n1 or 'unknown'}** "
+                   f"on **{servername}** — registration open!")
+    elif ev == "STARTED":
+        bracket = f"{detail}-player bracket" if detail else "bracket"
+        content = (f"🎬 Tournament **#{tid}** started ({count} players, {bracket}) "
+                   f"on **{servername}**!")
+    elif ev == "MATCH":
+        round_lbl = f"Stage {stage + 1}" if stage >= 0 else "Match"
+        if detail == "bye":
+            content = (f"⏭️ Tournament **#{tid}** · {round_lbl} M{match_id}: "
+                       f"**{n1 or 'TBD'}** advances (bye)")
+        elif detail == "forfeit":
+            if n1 and n2:
+                content = (f"🏳️ Tournament **#{tid}** · {round_lbl} M{match_id}: "
+                           f"**{n1}** advances over **{n2}** (forfeit)")
+            elif n1:
+                content = (f"🏳️ Tournament **#{tid}** · {round_lbl} M{match_id}: "
+                           f"**{n1}** advances (forfeit)")
+            else:
+                content = (f"🏳️ Tournament **#{tid}** · {round_lbl} M{match_id}: "
+                           f"double forfeit")
+        else:
+            sc = f" ({score})" if score else ""
+            if n1 and n2:
+                content = (f"⚔️ Tournament **#{tid}** · {round_lbl} M{match_id}: "
+                           f"**{n1}** defeated **{n2}**{sc}")
+            elif n1:
+                content = (f"⚔️ Tournament **#{tid}** · {round_lbl} M{match_id}: "
+                           f"**{n1}** won{sc}")
+            else:
+                content = (f"⚔️ Tournament **#{tid}** · {round_lbl} M{match_id}: "
+                           f"result recorded{sc}")
+    elif ev == "DISPUTED":
+        round_lbl = f"Stage {stage + 1}" if stage >= 0 else "Match"
+        reason = f" ({detail})" if detail else ""
+        vs = f"**{n1}** vs **{n2}**" if (n1 and n2) else "match"
+        content = (f"⚠️ Tournament **#{tid}** · {round_lbl} M{match_id}: "
+                   f"{vs} is **disputed**{reason} — admin resolution needed")
+    elif ev == "COMPLETE":
+        if n1:
+            runner = f" · Runner-up: **{n2}**" if n2 else ""
+            content = (f"👑 Tournament **#{tid}** complete on **{servername}**! "
+                       f"Champion: **{n1}**{runner} ({count} players)")
+        else:
+            content = (f"🏁 Tournament **#{tid}** complete on **{servername}** "
+                       f"(no champion, {count} players)")
+    elif ev == "CANCELLED":
+        by = f" by **{n1}**" if n1 else (" (all players left)" if detail == "empty" else "")
+        content = f"🚫 Tournament **#{tid}** cancelled{by} on **{servername}**"
+    else:
+        content = f"🏆 Tournament **#{tid}** update: {ev} on **{servername}**"
+
+    return content[:MAX_DISCORD_CONTENT]
+
+
 def build_message(nick, servername, *, platform="", country="", weekly=""):
     """The whole message: who joined, from what, and where. Nothing else.
 
@@ -952,6 +1017,37 @@ async def handle_datagram(data, webhook_url):
         # entry). Still a reasonable label on its own if that ever changes.
         room_label = _sanitize_display(champion or servername)
 
+    elif kind == "TOUR":
+        parts = rest.split("|", 9)
+        if len(parts) != 10:
+            log.warning("malformed datagram, dropped: %r", text[:120])
+            return
+        tid_s, event, stage_s, match_s, count_s, name1, name2, score, detail, servername = parts
+        try:
+            tid = int(tid_s)
+        except ValueError:
+            log.warning("malformed datagram, dropped: %r", text[:120])
+            return
+        try:
+            stage = int(stage_s)
+        except ValueError:
+            stage = -1
+        try:
+            match_id = int(match_s)
+        except ValueError:
+            match_id = 0
+        try:
+            count = int(count_s)
+        except ValueError:
+            count = 0
+        if DISCORD_SERVER_NAME:
+            servername = DISCORD_SERVER_NAME
+        content = build_tournament_message(tid, event, stage, match_id, count,
+                                           name1, name2, score, detail, servername)
+        log_label = f"tournament #{tid} {event.lower()}"
+        game_id = f"tour:{tid}"
+        room_label = f"Tournament #{tid}"
+
     elif kind == "LEADERBOARD":
         parts = rest.split("|", 5)
         if (len(parts) != 6 or parts[0] not in ("0", "1") or not parts[1].isdigit()
@@ -970,7 +1066,7 @@ async def handle_datagram(data, webhook_url):
         log.warning("malformed datagram, dropped: %r", text[:120])
         return
 
-    if kind in ("RESULT", "MATCH") and game_id is not None and _bot_mode_enabled():
+    if kind in ("RESULT", "MATCH", "TOUR") and game_id is not None and _bot_mode_enabled():
         try:
             await asyncio.to_thread(_post_result_via_bot_sync, game_id, content, room_label)
             log.info("posted %s (threaded)", log_label)

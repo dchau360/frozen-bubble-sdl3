@@ -41,9 +41,10 @@ bool ParseList(const std::string& field, std::vector<std::pair<std::string, int>
 
 bool WeeklyBoard::Parse(const std::string& payload) {
     std::istringstream in(payload);
-    std::string week, w, l, p, me, lobby = "-";
+    std::string week, w, l, p, me, lobby = "-", meLife = "-";
     if (!(in >> week >> w >> l >> p >> me)) return false;
-    in >> lobby;  // optional sixth field; stays "-" if a server omits it
+    in >> lobby;   // optional sixth field; stays "-" if a server omits it
+    in >> meLife;  // optional seventh field; lifetime "W,L,P" or "-"
 
     WeeklyBoard b;
     if (!ParseInt(week, b.weekStart)) return false;
@@ -65,6 +66,19 @@ bool WeeklyBoard::Parse(const std::string& payload) {
     std::vector<std::pair<std::string, int>> ranks;
     if (!ParseList(lobby, ranks)) return false;
     for (const auto& r : ranks) b.lobbyWinsRank[r.first] = r.second;
+    if (meLife != "-") {
+        const auto parts = Split(meLife, ',');
+        int64_t v[4] = {0, 0, 0, 0};
+        if ((parts.size() == 3 || parts.size() == 4) && ParseInt(parts[0], v[0]) &&
+            ParseInt(parts[1], v[1]) && ParseInt(parts[2], v[2]) &&
+            (parts.size() == 3 || ParseInt(parts[3], v[3]))) {
+            b.hasLifetime = true;
+            b.lifeWins = static_cast<int>(v[0]);
+            b.lifeLosses = static_cast<int>(v[1]);
+            b.lifePopped = static_cast<int>(v[2]);
+            b.lifeSpGames = static_cast<int>(v[3]);
+        }
+    }
     *this = b;
     return true;
 }
@@ -75,4 +89,46 @@ int WeeklyBoard::Rank(const std::vector<std::pair<std::string, int>>& list, size
     size_t first = i;
     while (first > 0 && list[first - 1].second == list[i].second) --first;
     return static_cast<int>(first) + 1;
+}
+
+bool PlayerStatsInfo::Parse(const std::string& payload) {
+    if (payload == "-") {
+        *this = PlayerStatsInfo{};
+        valid = true;
+        found = false;
+        return true;
+    }
+    std::istringstream in(payload);
+    std::string nm, wk, lf, tr;
+    if (!(in >> nm >> wk >> lf >> tr)) return false;
+    const auto wp = Split(wk, ',');
+    const auto lp = Split(lf, ',');
+    const auto tp = Split(tr, ',');
+    if (wp.size() != 6 || lp.size() != 3 || tp.size() != 2) return false;
+    int64_t wv[6], lv[3], tv[2];
+    for (int i = 0; i < 6; ++i) if (!ParseInt(wp[i], wv[i])) return false;
+    for (int i = 0; i < 3; ++i) if (!ParseInt(lp[i], lv[i])) return false;
+    for (int i = 0; i < 2; ++i) if (!ParseInt(tp[i], tv[i])) return false;
+    PlayerStatsInfo out;
+    out.valid = true;
+    out.found = true;
+    out.name = nm;
+    out.weekWins = static_cast<int>(wv[0]);
+    out.weekLosses = static_cast<int>(wv[1]);
+    out.weekPopped = static_cast<int>(wv[2]);
+    out.weekWinsRank = static_cast<int>(wv[3]);
+    out.weekLossesRank = static_cast<int>(wv[4]);
+    out.weekPoppedRank = static_cast<int>(wv[5]);
+    out.lifeWins = static_cast<int>(lv[0]);
+    out.lifeLosses = static_cast<int>(lv[1]);
+    out.lifePopped = static_cast<int>(lv[2]);
+    out.tourWins = static_cast<int>(tv[0]);
+    out.tourRunnerUps = static_cast<int>(tv[1]);
+    std::string spStr;
+    if (in >> spStr) {
+        int64_t spv = 0;
+        if (ParseInt(spStr, spv)) out.spGames = static_cast<int>(spv);
+    }
+    *this = out;
+    return true;
 }

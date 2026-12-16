@@ -1199,5 +1199,73 @@ class WeeklyRankingsTest(unittest.TestCase):
             self.assertEqual(self._handled(bad), [], bad)
 
 
+class TournamentAlertsTest(unittest.TestCase):
+    """Tournament lifecycle, match progress, dispute, and champion posts."""
+
+    def _handled(self, datagram):
+        import asyncio
+        captured = []
+        original = relay.log.info
+        relay.log.info = lambda fmt, *a: captured.append(fmt % a)
+        try:
+            asyncio.run(relay.handle_datagram(datagram, ""))
+        finally:
+            relay.log.info = original
+        return captured
+
+    def test_created_and_started(self):
+        created = self._handled(b"TOUR|7|CREATED|0|0|1|alice||||fb.example")
+        self.assertEqual(len(created), 1)
+        self.assertIn("#7", created[0])
+        self.assertIn("alice", created[0])
+        self.assertIn("registration open", created[0])
+
+        started = self._handled(b"TOUR|7|STARTED|0|0|6|alice|||8|fb.example")
+        self.assertEqual(len(started), 1)
+        self.assertIn("6 players", started[0])
+        self.assertIn("8-player bracket", started[0])
+
+    def test_match_outcomes(self):
+        win = self._handled(b"TOUR|7|MATCH|0|1|6|alice|bob|2-1|complete|fb.example")
+        self.assertEqual(len(win), 1)
+        self.assertIn("Stage 1 M1", win[0])
+        self.assertIn("alice", win[0])
+        self.assertIn("defeated", win[0])
+        self.assertIn("bob", win[0])
+        self.assertIn("(2-1)", win[0])
+
+        forfeit = self._handled(b"TOUR|7|MATCH|0|2|6|carol|dave|2-0|forfeit|fb.example")
+        self.assertEqual(len(forfeit), 1)
+        self.assertIn("forfeit", forfeit[0])
+
+        bye = self._handled(b"TOUR|7|MATCH|0|3|6|eve||2-0|bye|fb.example")
+        self.assertEqual(len(bye), 1)
+        self.assertIn("bye", bye[0])
+
+    def test_disputed_complete_and_cancelled(self):
+        disputed = self._handled(b"TOUR|7|DISPUTED|1|5|6|alice|carol|1-1|conflict|fb.example")
+        self.assertEqual(len(disputed), 1)
+        self.assertIn("disputed", disputed[0])
+        self.assertIn("conflict", disputed[0])
+
+        complete = self._handled(b"TOUR|7|COMPLETE|2|0|6|alice|bob|||fb.example")
+        self.assertEqual(len(complete), 1)
+        self.assertIn("Champion", complete[0])
+        self.assertIn("alice", complete[0])
+        self.assertIn("Runner-up", complete[0])
+        self.assertIn("bob", complete[0])
+        self.assertIn("6 players", complete[0])
+
+        cancelled = self._handled(b"TOUR|7|CANCELLED|0|0|2|alice||||fb.example")
+        self.assertEqual(len(cancelled), 1)
+        self.assertIn("cancelled", cancelled[0])
+        self.assertIn("alice", cancelled[0])
+
+    def test_malformed_tournament_is_dropped(self):
+        for bad in (b"TOUR|x|CREATED|0|0|1|alice||||fb.example",
+                    b"TOUR|7|CREATED|0|0|1|alice"):
+            self.assertEqual(self._handled(bad), [], bad)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -233,6 +233,9 @@ void NetworkClient::Disconnect() {
     tournamentError.clear();
     weekly = WeeklyBoard();
     weeklyLoaded = false;
+    playerStatsLoaded = false;
+    playerStatsQuery.clear();
+    playerStats = PlayerStatsInfo{};
     weeklyRequestedAt = 0;
     delete currentGame;
     currentGame = nullptr;
@@ -977,6 +980,14 @@ bool NetworkClient::RequestWeekly() {
     return SendCommand("WEEKLY");
 }
 
+bool NetworkClient::RequestPlayerStats(const std::string& name) {
+    if (!IsConnected() || name.empty()) return false;
+    playerStatsQuery = name;
+    playerStatsLoaded = false;
+    playerStats = PlayerStatsInfo{};
+    return SendCommand(("PLAYERSTATS " + name).c_str());
+}
+
 void NetworkClient::MaybeRefreshWeekly() {
     if (!WeeklySupported()) return;
     if (weeklyRequestedAt == 0 || SDL_GetTicks() - weeklyRequestedAt >= 30000)
@@ -1061,6 +1072,13 @@ void NetworkClient::HandleServerResponse(const std::string& response) {
         const auto colon = response.find(": ");
         if (colon != std::string::npos && weekly.Parse(response.substr(colon + 2)))
             weeklyLoaded = true;
+        return;
+    }
+
+    if (IsResponseForCommand(response, "PLAYERSTATS")) {
+        const auto colon = response.find(": ");
+        if (colon != std::string::npos && playerStats.Parse(response.substr(colon + 2)))
+            playerStatsLoaded = true;
         return;
     }
 

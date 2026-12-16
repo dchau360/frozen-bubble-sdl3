@@ -54,6 +54,7 @@ int weekly_is_default_nick(const char* nick);
 void weekly_record_win(const char* id, const char* nick);
 void weekly_record_loss(const char* id, const char* nick);
 void weekly_record_popped(const char* id, const char* nick, int popped);
+void weekly_record_sp_games(const char* id, const char* nick, int count);
 /* Write to disk; call once after a round's worth of record_* calls. */
 void weekly_save(void);
 
@@ -67,6 +68,17 @@ int weekly_merge(const char* from, const char* into);
 /* The account's six numbers as "W,L,P,rankW,rankL,rankP" (a rank is 0 when
  * that count is 0), or "" if it has no line this week. */
 void weekly_player_csv(const char* id, char* out, size_t outsz);
+
+/* The account's lifetime totals as "W,L,P,SP", or "" if it has no record. */
+void weekly_player_lifetime_csv(const char* id, char* out, size_t outsz);
+
+/* Look up a player's weekly counts/ranks and lifetime totals by "nick#tag"
+ * (or bare "nick", preferring the entry with the most lifetime wins).
+ * Returns 1 if found, 0 otherwise. */
+int weekly_player_stats_by_tag(const char* query, char* out_nick, size_t out_nick_sz,
+                               char* out_tag, size_t out_tag_sz,
+                               int weekly_out[3], int rank_out[3], int life_out[3],
+                               int* sp_games_out);
 
 /* The account's competition rank in `cat` this week, or 0 when its count
  * there is 0 (or it has no line). */

@@ -95,6 +95,16 @@ int main() {
         auto p = RankNetViewBoards(4, -1, st);
         assert(p[0] == 1 && p[1] == 2 && p[2] == 3 && p[3] == -1);
     }
+    {   // spillover: living finalists sharing class 0 fill dead corner slots
+        NetViewBoardState st[10] = {};
+        st[0] = S(false);  // local player spectating
+        st[1] = S(true);   // class 0
+        st[5] = S(true);   // class 0
+        st[9] = S(true);   // class 0
+        auto p = RankNetViewBoards(10, -1, st);
+        // All 3 living finalists are shown simultaneously instead of hiding 5 and 9.
+        assert(p[0] == 1 && p[1] == 5 && p[2] == 9 && p[3] == 4);
+    }
 
     printf("netview-test: all assertions passed\n");
     return 0;

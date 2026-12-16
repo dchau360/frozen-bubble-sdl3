@@ -7,11 +7,15 @@
 <div class="tabs" role="group" aria-label="Board">
 <button type="button" data-board="1" aria-pressed="true">Points</button>
 <button type="button" data-board="0" aria-pressed="false">Level</button>
+<button type="button" data-board="2" aria-pressed="false">Tournaments</button>
 </div>
 
-<div class="boards">
+<div class="boards" id="fb-score-boards">
 <section class="board"><h2>ALL-TIME</h2><ol id="fb-alltime"><li class="empty">Loading…</li></ol><div class="details" id="fb-alltime-details" aria-live="polite" hidden></div></section>
 <section class="board"><h2 id="fb-week-title">THIS WEEK</h2><ol id="fb-week"><li class="empty">Loading…</li></ol><div class="details" id="fb-week-details" aria-live="polite" hidden></div></section>
+</div>
+<div class="boards" id="fb-tour-boards" hidden>
+<section class="board" style="grid-column:1 / -1"><h2>LATEST 20 TOURNAMENT RESULTS</h2><ol id="fb-tournaments"><li class="empty">Loading…</li></ol><div class="details" id="fb-tour-details" aria-live="polite" hidden></div></section>
 </div>
 <p id="fb-status" class="status">Connecting to fb.servequake.com…</p>
 <p class="note">Scores are sent by each player's game and aren't verified. Click or tap a row for its details.</p>
@@ -60,7 +64,7 @@ off with **Online highscores** in the 1-player menu; see the
   // LEVEL tabs (HighscoreManager::RenderWorldBoard, worldboard.cpp).
   var SERVER = "wss://fb.servequake.com/";
   var BOARDS = 4;
-  var boards = [], weekStart = 0;
+  var boards = [], weekStart = 0, tourHistory = null;
   // tracks: which inputs are on, [keyboard/gamepad, mouse/touch]; both on
   // merges the two boards and tags each row (the game's High Scores screen
   // does the same, with the same labels and colours).
@@ -73,6 +77,7 @@ off with **Online highscores** in the 1-player menu; see the
   var hash = location.hash.replace("#", "").split("-");
   if (hash.indexOf("points") >= 0) view.kind = 1;
   if (hash.indexOf("level") >= 0) view.kind = 0;
+  if (hash.indexOf("tournaments") >= 0) view.kind = 2;
   if (hash.indexOf("kb") >= 0) view.tracks = [true, false];
   if (hash.indexOf("mouse") >= 0) view.tracks = [false, true];
   if (hash.indexOf("both") >= 0) view.tracks = [true, true];
@@ -161,7 +166,119 @@ off with **Online highscores** in the 1-player menu; see the
     row("Set", e.day ? new Date(e.day * 86400000).toLocaleDateString("en-US",
       { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }) + " (UTC)" : "");
     box.appendChild(dl);
+    var statsBtn = document.createElement("button");
+    statsBtn.type = "button";
+    statsBtn.textContent = "View player lifetime stats";
+    statsBtn.style.marginTop = "8px";
+    statsBtn.addEventListener("click", function (ev) { ev.stopPropagation(); lookupPlayer(e.name, box); });
+    box.appendChild(statsBtn);
     box.hidden = false;
+  }
+  function lookupPlayer(name, targetBox) {
+    if (!name || name === "—") return;
+    var existing = targetBox.querySelector(".pstats");
+    if (!existing) {
+      existing = document.createElement("dl");
+      existing.className = "pstats";
+      existing.style.marginTop = "8px";
+      targetBox.appendChild(existing);
+    }
+    function setRows(rows) {
+      existing.textContent = "";
+      rows.forEach(function (pair) {
+        var dt = document.createElement("dt"); dt.textContent = pair[0]; existing.appendChild(dt);
+        var dd = document.createElement("dd"); dd.textContent = pair[1]; existing.appendChild(dd);
+      });
+    }
+    setRows([["Stats", "Loading…"]]);
+    var pws, pbuf = "", gotP = false;
+    try { pws = new WebSocket(SERVER); } catch (err) { setRows([["Stats", "Couldn't reach server."]]); return; }
+    pws.binaryType = "arraybuffer";
+    var dec = new TextDecoder();
+    pws.onmessage = function (ev) {
+      pbuf += typeof ev.data === "string" ? ev.data : dec.decode(ev.data, { stream: true });
+      var nl;
+      while ((nl = pbuf.indexOf("\n")) >= 0) {
+        var line = pbuf.slice(0, nl).replace(/\r$/, ""); pbuf = pbuf.slice(nl + 1);
+        if (/^FB\/1\.\d+ PUSH: SERVER_READY/.test(line)) pws.send("FB/1.3 PLAYERSTATS " + name + "\n");
+        var pm = line.match(/^FB\/1\.\d+ PLAYERSTATS: (.*)$/);
+        if (pm) {
+          gotP = true;
+          var raw = pm[1].trim();
+          if (!raw || raw === "-") setRows([["Stats", "No multiplayer or tournament stats yet."]]);
+          else {
+            var parts = raw.split(" ");
+            if (parts.length >= 4) {
+              var wk = parts[1].split(","), lf = parts[2].split(","), tr = parts[3].split(",");
+              var sp = +(parts[4] || 0);
+              var rk = function (v) { return +v > 0 ? " (#" + v + ")" : ""; };
+              setRows([
+                ["This week", wk[0] + " wins" + rk(wk[3]) + " · " + wk[1] + " losses" + rk(wk[4]) + " · " + (+wk[2]).toLocaleString("en-US") + " popped" + rk(wk[5])],
+                ["Lifetime", lf[0] + " wins · " + lf[1] + " losses · " + (+lf[2]).toLocaleString("en-US") + " popped"],
+                ["Solo games", sp.toLocaleString("en-US") + " played"],
+                ["Tournaments", tr[0] + " win" + (+tr[0] === 1 ? "" : "s") + " · " + tr[1] + " runner-up" + (+tr[1] === 1 ? "" : "s") + " (recent 20)"]
+              ]);
+            }
+          }
+          pws.close();
+        }
+      }
+    };
+    pws.onerror = function () { if (!gotP) setRows([["Stats", "Couldn't reach server."]]); };
+  }
+  function fillTournaments() {
+    var ol = document.getElementById("fb-tournaments");
+    var box = document.getElementById("fb-tour-details");
+    ol.textContent = "";
+    if (!tourHistory || !tourHistory.length) {
+      var li = document.createElement("li");
+      li.className = "empty";
+      li.textContent = tourHistory === null ? "Loading…" : "No completed tournaments yet.";
+      ol.appendChild(li);
+      box.hidden = true;
+      return;
+    }
+    tourHistory.forEach(function (h, i) {
+      var li = document.createElement("li");
+      function openFor(who) {
+        if (!who || who === "—") return;
+        box.textContent = "";
+        var head = document.createElement("div");
+        head.className = "dhead";
+        span(head, "drank", "#" + h.id);
+        span(head, "dname", who);
+        box.appendChild(head);
+        box.hidden = false;
+        lookupPlayer(who, box);
+      }
+      span(li, "rank" + (i < 3 ? " m" + (i + 1) : ""), "#" + h.id);
+      var names = document.createElement("span");
+      names.className = "name";
+      var cBtn = document.createElement("span");
+      cBtn.textContent = h.champion;
+      if (h.champion && h.champion !== "—") {
+        cBtn.classList.add("pick");
+        cBtn.tabIndex = 0;
+        cBtn.setAttribute("role", "button");
+        cBtn.addEventListener("click", function () { openFor(h.champion); });
+        cBtn.addEventListener("keydown", function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openFor(h.champion); } });
+      }
+      names.appendChild(cBtn);
+      if (h.runnerUp) {
+        names.appendChild(document.createTextNode(" vs "));
+        var rBtn = document.createElement("span");
+        rBtn.textContent = h.runnerUp;
+        rBtn.classList.add("pick");
+        rBtn.tabIndex = 0;
+        rBtn.setAttribute("role", "button");
+        rBtn.addEventListener("click", function () { openFor(h.runnerUp); });
+        rBtn.addEventListener("keydown", function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openFor(h.runnerUp); } });
+        names.appendChild(rBtn);
+      }
+      li.appendChild(names);
+      span(li, "figs", h.count + " players");
+      ol.appendChild(li);
+    });
   }
   function pick(id, e) {
     var p = picked[id];
@@ -246,6 +363,10 @@ off with **Online highscores** in the 1-player menu; see the
   function render() {
     document.querySelectorAll("[data-board]").forEach(function (b) { b.setAttribute("aria-pressed", String(+b.dataset.board === view.kind)); });
     document.querySelectorAll("[data-track]").forEach(function (b) { b.setAttribute("aria-pressed", String(view.tracks[+b.dataset.track])); });
+    var isTour = view.kind === 2;
+    document.getElementById("fb-score-boards").hidden = isTour;
+    document.getElementById("fb-tour-boards").hidden = !isTour;
+    if (isTour) { fillTournaments(); return; }
     both = view.tracks[0] && view.tracks[1];
     var shown = [0, 1].filter(function (t) { return view.tracks[t] && boards[view.kind * 2 + t]; });
     if (!shown.length) return;
@@ -289,6 +410,16 @@ off with **Online highscores** in the 1-player menu; see the
       if (/^FB\/1\.\d+ PUSH: SERVER_READY/.test(line)) {
         if (+line.split(" ")[0].split(".")[1] < 7) { statusEl.textContent = "The server doesn't have a highscore board yet."; ws.close(); return; }
         for (var b = 0; b < BOARDS; b++) ws.send("FB/1.3 HISCORES " + b + "\n");
+        ws.send("FB/1.3 TOUR HISTORY\n");
+      }
+      var th = line.indexOf("TOUR_HISTORY: ");
+      if (th >= 0) {
+        var raw = line.slice(th + 14).trim();
+        tourHistory = raw === "-" || !raw ? [] : raw.split(";").map(function (it) {
+          var f = it.split(",");
+          return f.length >= 5 ? { id: +f[0], ts: +f[1], count: +f[2], champion: f[3] === "-" ? "—" : f[3], runnerUp: f[4] === "-" ? "" : f[4] } : null;
+        }).filter(Boolean);
+        render();
       }
       var m = line.match(/^FB\/1\.\d+ HISCORES: (.*)$/);
       if (m) {
@@ -304,10 +435,12 @@ off with **Online highscores** in the 1-player menu; see the
             document.getElementById("fb-week-title").textContent = "THIS WEEK (SINCE " +
               d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).toUpperCase() + ")";
           }
-          ws.close();
+          if (tourHistory !== null) ws.close();
         }
         render();
       }
+      if (got >= BOARDS && tourHistory !== null) ws.close();
+      else if (/^FB\/1\.\d+ TOUR: /.test(line) && tourHistory === null) { tourHistory = []; render(); if (got >= BOARDS) ws.close(); }
     }
   };
   ws.onerror = function () { if (got < BOARDS) statusEl.textContent = "Couldn't reach the server. Try again later."; };

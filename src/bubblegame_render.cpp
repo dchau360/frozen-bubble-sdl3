@@ -102,6 +102,26 @@ void BubbleGame::Update2PText() {
 }
 
 
+static inline int EffectiveMiniSlot(const BubbleArray& arr) {
+    return (arr.displaySlot >= 0 && arr.displaySlot < 4) ? arr.displaySlot : arr.parkedSlot;
+}
+
+static inline void MiniSlotDrawDelta(const BubbleArray& arr, int& dx, int& dy) {
+    static const SDL_Point kOrigins[4] = {{20, 19}, {492, 19}, {20, 247}, {492, 247}};
+    if (arr.parkedSlot >= 0 && arr.parkedSlot < 4 &&
+        arr.displaySlot >= 0 && arr.displaySlot < 4 &&
+        arr.displaySlot != arr.parkedSlot) {
+        dx = kOrigins[arr.displaySlot].x - kOrigins[arr.parkedSlot].x;
+        dy = kOrigins[arr.displaySlot].y - kOrigins[arr.parkedSlot].y;
+    } else {
+        dx = dy = 0;
+    }
+}
+
+static inline SDL_Rect ShiftRect(const SDL_Rect& r, int dx, int dy) {
+    return {r.x + dx, r.y + dy, r.w, r.h};
+}
+
 void BubbleGame::UpdatePlayerNameWinText() {
     // Update "PlayerName: WinCount" for each player in 3-5 player mode
     // Based on original Frozen Bubble 2 multiplayer layout (see CLAUDE.md and fb2-3-to-5-player.jpg)
@@ -141,7 +161,7 @@ void BubbleGame::UpdatePlayerNameWinText() {
         playerNameWinText[i].UpdateText(renderer, nameWinStr, 0);
 
         // Use fixed positions based on player layout (matching original FB2)
-        const SDL_Point slotPos = PlayerSlotPosition(currentSettings.playerCount, i, bArray.parkedSlot);
+        const SDL_Point slotPos = PlayerSlotPosition(currentSettings.playerCount, i, EffectiveMiniSlot(bArray));
 
         playerNameWinText[i].UpdatePosition({slotPos.x - (playerNameWinText[i].Coords()->w / 2), slotPos.y});
     }
@@ -954,10 +974,12 @@ void BubbleGame::DrawAttackFlash(SDL_Renderer *rend, BubbleArray &bArray, bool u
     if (!(useMini && bArray.boardVisible && bArray.attackFlashFramesLeft > 0)) return;
     const int kBlinkPeriodFrames = 20;  // ~0.33s on/off cycle at 60fps
     if ((frameCount % kBlinkPeriodFrames) < kBlinkPeriodFrames / 2) {
-        int bx = bArray.leftLimit - 6;
-        int by = bArray.topLimit - 6;
+        int dx = 0, dy = 0;
+        if (useMini) MiniSlotDrawDelta(bArray, dx, dy);
+        int bx = bArray.leftLimit - 6 + dx;
+        int by = bArray.topLimit - 6 + dy;
         int bw = (bArray.rightLimit - bArray.leftLimit) + 12;
-        int bh = (bArray.shooterSprite.rect.y + bArray.shooterSprite.rect.h + 4) - by;
+        int bh = (bArray.shooterSprite.rect.y + bArray.shooterSprite.rect.h + 4 + dy) - by;
         SDL_SetRenderDrawColor(rend, 255, 255, 100, 255);
         for (int t = 0; t < 2; t++) {
             SDL_FRect fr = ToFRect(SDL_Rect{bx - t, by - t, bw + 2 * t, bh + 2 * t});
@@ -1009,13 +1031,19 @@ void BubbleGame::UpdateRoyaleHud() {
     cell(aliveBuf, 254, 12, hud);
 
     char pageBuf[64];
-    if (netViewAuto)
+    const bool pinActive = netViewAuto && netViewPinnedIdx > 0 && netViewPinnedIdx < n &&
+                           bubbleArrays[netViewPinnedIdx].playerState == BubbleArray::PlayerState::ALIVE;
+    if (pinActive) {
+        std::string pinnedName = StatsPlayerName(bubbleArrays[netViewPinnedIdx], netViewPinnedIdx, true);
+        snprintf(pageBuf, sizeof(pageBuf), "pinned: %.12s  [0] auto", pinnedName.c_str());
+    } else if (netViewAuto) {
         snprintf(pageBuf, sizeof(pageBuf), "opponents: auto  [Tab]");
-    else
+    } else {
         snprintf(pageBuf, sizeof(pageBuf), "opponents %d-%d of %d  [Tab]", pageStart, pageEnd, n - 1);
+    }
     cell(pageBuf, 254, 28, hud);
 
-    if (bubbleArrays[0].playerState != BubbleArray::PlayerState::ALIVE) {
+    if (!gameFinish && bubbleArrays[0].playerState != BubbleArray::PlayerState::ALIVE) {
         const SDL_Color spec = {255, 160, 60, 255};
         cell("SPECTATING", 254, 44, spec);
         cell("[1-4] pin view  [0] auto", 254, 60, spec);
@@ -1964,6 +1992,10 @@ void BubbleGame::Draw() {
             SDL_Texture* useFrozen = useMini ? imgMiniBubbleFrozen : imgBubbleFrozen;
             SDL_Texture* usePrelight = useMini ? imgMiniBubblePrelight : imgBubblePrelight;
 
+            int dx = 0, dy = 0;
+            if (useMini) MiniSlotDrawDelta(curArray, dx, dy);
+            const int drawSlot = useMini ? EffectiveMiniSlot(curArray) : curArray.parkedSlot;
+
             // >5-player royale: boards paged out of view (BubbleGame::netViewPage) skip all
             // draw-only work below. Simulation (AdvanceSimulation) still runs
             // unconditionally for every player every frame so hidden boards keep
@@ -1975,10 +2007,10 @@ void BubbleGame::Draw() {
                 // 12 (all the frame has room for; a longer count lights its
                 // dot once it is 12 away).
                 const int dots = std::min(curArray.newRowShots, kNewRowShotsDefault);
-                const bool miniRight = (useMini && curArray.leftLimit >= 400);
+                const bool miniRight = (useMini && (curArray.leftLimit + dx) >= 400);
                 for (int i = 1; i <= dots; i++) {
-                    rct.x = miniRight ? (curArray.leftLimit - 9) : curArray.rightLimit;
-                    rct.y = (useMini ? curArray.topLimit + 9 : 53) + (dots - i) * 8;
+                    rct.x = miniRight ? (curArray.leftLimit + dx - 9) : (curArray.rightLimit + dx);
+                    rct.y = (useMini ? curArray.topLimit + dy + 9 : 53) + (dots - i) * 8;
                     rct.w = rct.h = 7;
                     { SDL_FRect fr = ToFRect(rct); SDL_RenderTexture(rend, dotTexture[i == curArray.turnsToCompress ? 1 : 0], nullptr, &fr); }
                 }
@@ -1987,40 +2019,54 @@ void BubbleGame::Draw() {
                 // In network games, losing players become spectators and shouldn't have active bubbles
                 if (curArray.playerState != BubbleArray::PlayerState::LOST) {
                     const bool sliding = PocketSlideInto(i, PocketSlide::kLauncher);
-                    if (!sliding) { SDL_FRect fr = ToFRect(curArray.curLaunchRct); SDL_RenderTexture(rend, gameFinish && !curArray.mpWinner ? useFrozen : useBubbles[curArray.curLaunch], nullptr, &fr); }
-                    { SDL_FRect fr = ToFRect(curArray.nextBubbleRct); SDL_RenderTexture(rend, useBubbles[curArray.nextBubble], nullptr, &fr); }
-                    { SDL_FRect fr = ToFRect(curArray.onTopRct); SDL_RenderTexture(rend, onTopTexture, nullptr, &fr); }
+                    if (!sliding) { SDL_FRect fr = ToFRect(ShiftRect(curArray.curLaunchRct, dx, dy)); SDL_RenderTexture(rend, gameFinish && !curArray.mpWinner ? useFrozen : useBubbles[curArray.curLaunch], nullptr, &fr); }
+                    { SDL_FRect fr = ToFRect(ShiftRect(curArray.nextBubbleRct, dx, dy)); SDL_RenderTexture(rend, useBubbles[curArray.nextBubble], nullptr, &fr); }
+                    { SDL_FRect fr = ToFRect(ShiftRect(curArray.onTopRct, dx, dy)); SDL_RenderTexture(rend, onTopTexture, nullptr, &fr); }
                     // Only boards played here have a pocket to show: a
                     // peer's pocket is not on the wire. A mini board's well
                     // has no room for the SWAP tag.
                     if (ShowsPocket(curArray))
                         DrawPocket(rend, curArray, useBubbles, !useMini);
                 }
-                if ((gameFinish && !curArray.mpWinner) || curArray.playerState == BubbleArray::PlayerState::LOST) { SDL_FRect fr = ToFRect(curArray.frozenBottomRct); SDL_RenderTexture(rend, useFrozen, nullptr, &fr); }
+                if ((gameFinish && !curArray.mpWinner) || curArray.playerState == BubbleArray::PlayerState::LOST) { SDL_FRect fr = ToFRect(ShiftRect(curArray.frozenBottomRct, dx, dy)); SDL_RenderTexture(rend, useFrozen, nullptr, &fr); }
             }
 
             if (curArray.boardVisible) {
-                for (const std::vector<Bubble> &vecBubble : curArray.bubbleMap) for (Bubble bubble : vecBubble) bubble.Render(rend, useBubbles, usePrelight, useFrozen);
+                for (const std::vector<Bubble> &vecBubble : curArray.bubbleMap) {
+                    for (Bubble bubble : vecBubble) {
+                        bubble.pos.x += dx;
+                        bubble.pos.y += dy;
+                        bubble.Render(rend, useBubbles, usePrelight, useFrozen);
+                    }
+                }
 
                 // Stick effect animation (original: $sticking_bubble / sticking_step)
                 if (curArray.stickAnimActive) {
                     SDL_Texture* stickTex = useMini ? imgMiniBubbleStick[curArray.stickAnimFrame] : imgBubbleStick[curArray.stickAnimFrame];
                     int sz = useMini ? 16 : 32;
-                    SDL_Rect sr = {curArray.stickAnimPos.x - sz/2, curArray.stickAnimPos.y - sz/2, sz, sz};
+                    SDL_Rect sr = {curArray.stickAnimPos.x + dx - sz/2, curArray.stickAnimPos.y + dy - sz/2, sz, sz};
                     { SDL_FRect fr = ToFRect(sr); SDL_RenderTexture(rend, stickTex, nullptr, &fr); }
                 }
             }
 
             if (curArray.boardVisible) {
+                curArray.hurryRct.x += dx; curArray.hurryRct.y += dy;
                 DrawHurryWarning(rend, curArray);
+                curArray.hurryRct.x -= dx; curArray.hurryRct.y -= dy;
+
+                curArray.penguinSprite.rect.x += dx; curArray.penguinSprite.rect.y += dy;
                 if(!lowGfx) curArray.penguinSprite.Render();
+                curArray.penguinSprite.rect.x -= dx; curArray.penguinSprite.rect.y -= dy;
+
+                curArray.shooterSprite.rect.x += dx; curArray.shooterSprite.rect.y += dy;
                 curArray.shooterSprite.Render(lowGfx);
+                curArray.shooterSprite.rect.x -= dx; curArray.shooterSprite.rect.y -= dy;
                 // Redraw the current bubble on top of the shooter/cannon sprite -- the
                 // cannon graphic is large enough to cover most of it, otherwise making
                 // the loaded bubble's color hard to see while aiming.
                 if (curArray.playerState != BubbleArray::PlayerState::LOST &&
                     !PocketSlideInto(i, PocketSlide::kLauncher)) {
-                    SDL_FRect fr = ToFRect(curArray.curLaunchRct);
+                    SDL_FRect fr = ToFRect(ShiftRect(curArray.curLaunchRct, dx, dy));
                     SDL_RenderTexture(rend, gameFinish && !curArray.mpWinner ? useFrozen : useBubbles[curArray.curLaunch], nullptr, &fr);
                 }
                 if (ShowsPocket(curArray)) { DrawPocketSlides(rend, useBubbles, i); DrawSwapShotTag(rend, i); }
@@ -2061,7 +2107,7 @@ void BubbleGame::Draw() {
                 bool isMini = (currentSettings.playerCount >= 3);
                 if (isMini) {
                     // Mini left overlays for 3-5 player games (and parked slots in >5P royale)
-                    const int slotId = (currentSettings.playerCount > 5) ? (curArray.parkedSlot + 1) : curArray.playerAssigned;
+                    const int slotId = (currentSettings.playerCount > 5) ? (drawSlot + 1) : curArray.playerAssigned;
                     if (slotId == 1) {
                         leftTexture = leftRp1Mini;
                         leftRect = {20, 19, 128, 173};  // rp1 position
@@ -2111,7 +2157,7 @@ void BubbleGame::Draw() {
                 // >5-player royale: multiple arrays can share the same physical mini-slot
                 // across pages, so key the attack icon off parkedSlot instead of array index.
                 static const SDL_Point attackPos[4] = {{25, 213}, {496, 214}, {24, 442}, {496, 442}};
-                int rpIdx = curArray.parkedSlot;
+                int rpIdx = drawSlot;
                 if (rpIdx >= 0 && rpIdx < 4 && imgAttack[rpIdx]) {
                     SDL_Rect attackRct;
                     { float fw, fh; SDL_GetTextureSize(imgAttack[rpIdx], &fw, &fh); attackRct.w = (int)fw; attackRct.h = (int)fh; }
@@ -2124,6 +2170,22 @@ void BubbleGame::Draw() {
             // Blinking yellow border on any mini-board that was actually attacked.
             // Pure draw half (R1d-ii); the aging half is in AdvanceSimulation().
             DrawAttackFlash(rend, curArray, useMini);
+
+            // Highlight border on the spectate-pinned mini-board so it's obvious
+            // which player is locked into view.
+            if (!gameFinish && useMini && curArray.boardVisible &&
+                netViewPinnedIdx == i &&
+                bubbleArrays[0].playerState != BubbleArray::PlayerState::ALIVE) {
+                int bx = curArray.leftLimit - 6 + dx;
+                int by = curArray.topLimit - 6 + dy;
+                int bw = (curArray.rightLimit - curArray.leftLimit) + 12;
+                int bh = (curArray.shooterSprite.rect.y + curArray.shooterSprite.rect.h + 4 + dy) - by;
+                SDL_SetRenderDrawColor(rend, 255, 160, 60, 255);
+                for (int t = 0; t < 2; t++) {
+                    SDL_FRect fr = ToFRect(SDL_Rect{bx - t, by - t, bw + 2 * t, bh + 2 * t});
+                    SDL_RenderRect(rend, &fr);
+                }
+            }
 
             // Show targeting text: who this player is targeting
             if (curArray.boardVisible &&
@@ -2140,8 +2202,8 @@ void BubbleGame::Draw() {
                         tx = curArray.shooterSprite.rect.x + curArray.shooterSprite.rect.w / 2 - 30;
                         ty = curArray.shooterSprite.rect.y - 20;
                     } else {
-                        tx = curArray.shooterSprite.rect.x;
-                        ty = curArray.shooterSprite.rect.y + curArray.shooterSprite.rect.h;
+                        tx = curArray.shooterSprite.rect.x + dx;
+                        ty = curArray.shooterSprite.rect.y + curArray.shooterSprite.rect.h + dy;
                     }
                     targetingText[i].UpdatePosition({tx, ty});
                     { SDL_FRect fr = ToFRect(*targetingText[i].Coords()); SDL_RenderTexture(rend, targetingText[i].Texture(), nullptr, &fr); }
@@ -2165,7 +2227,7 @@ void BubbleGame::Draw() {
                     // page, and multiple arrays can share a slot, so key off parkedSlot.
                     const BubbleArray &attacker = bubbleArrays[attackerArray];
                     if (!attacker.boardVisible) continue;
-                    rpIdx = attacker.parkedSlot;
+                    rpIdx = EffectiveMiniSlot(attacker);
                     if (rpIdx < 0 || rpIdx > 3) continue;
                 }
                 if (imgAttackMe[rpIdx]) {
@@ -2189,9 +2251,13 @@ void BubbleGame::Draw() {
                 // view page. Physics (UpdatePosition) already ran unconditionally above.
                 if (!bubbleArrays[bubble.assignedArray].boardVisible) continue;
                 bool useMini = (currentSettings.playerCount >= 3 && bubble.assignedArray >= 1);
+                int dx = 0, dy = 0;
+                if (useMini) MiniSlotDrawDelta(bubbleArrays[bubble.assignedArray], dx, dy);
                 SDL_Texture** useBubbles = GetBubbleTextures(useMini);
+                bubble.rect.x += dx; bubble.rect.y += dy;
                 bubble.Render(rend, useBubbles);
                 if (bubble.swapShot && bubble.launching) DrawSwapShotRing(rend, ToFRect(bubble.rect));
+                bubble.rect.x -= dx; bubble.rect.y -= dy;
             }
         }
 
@@ -2202,8 +2268,12 @@ void BubbleGame::Draw() {
                 // Determine if this malus bubble belongs to a mini player
                 // In 3+ player games: array 0 (center) is full size, arrays 1+ are mini
                 bool useMini = (currentSettings.playerCount >= 3 && malus.assignedArray >= 1);
+                int dx = 0, dy = 0;
+                if (useMini) MiniSlotDrawDelta(bubbleArrays[malus.assignedArray], dx, dy);
                 SDL_Texture** bubbles = GetBubbleTextures(useMini);
+                malus.pos.x += dx; malus.pos.y += dy;
                 malus.Render(rend, bubbles, useMini);
+                malus.pos.x -= dx; malus.pos.y -= dy;
             }
         }
 

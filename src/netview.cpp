@@ -46,5 +46,22 @@ std::array<int, 4> RankNetViewBoards(int playerCount, int localTarget,
             pickVisible[cls] = states[i].visible;
         }
     }
+    // Second pass: if a corner slot has no living board (dead fallback or -1),
+    // pull in an unshown living board from another class so finalists sharing
+    // a slot class can still be watched side by side.
+    for (int c = 0; c < 4; c++) {
+        if (picks[c] >= 0 && states[picks[c]].alive) continue;
+        for (int i = 1; i < playerCount; i++) {
+            if (!states[i].alive) continue;
+            bool alreadyPicked = false;
+            for (int k = 0; k < 4; k++) {
+                if (picks[k] == i) { alreadyPicked = true; break; }
+            }
+            if (!alreadyPicked) {
+                picks[c] = i;
+                break;
+            }
+        }
+    }
     return picks;
 }

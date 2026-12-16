@@ -51,14 +51,20 @@ int testPort = 0;
 bool testMode = false;
 
 Run pending[kBoards];
+int pendingSpGames = 0;
 bool pendingLoaded = false;
 
 WorldBoard boards[kBoards];
+std::vector<TournamentHistoryEntry> tourHistory;
+PlayerStatsInfo playerStats;
+std::string playerStatsQuery;
+bool playerStatsWanted = false;
+bool playerStatsLoading = false;
 Status status = Status::Idle;
 DeleteStatus deleteStatus = DeleteStatus::Idle;
 std::string deleteError;
 bool deleteWanted = false;  // asked while another session was in flight
-enum class PinAction { None, Set, Link };
+enum class PinAction { None, Set, Link, PlayerStats };
 PinStatus pinStatus = PinStatus::Idle;
 std::string pinMessage;
 PinAction pinWanted = PinAction::None;  // asked while another session was in flight
@@ -161,6 +167,7 @@ struct Session {
     PinAction pin = PinAction::None;  // SETPIN/LINKPIN instead of HISCORE/HISCORES
     bool pinOk = false;               // ...and the server said OK
     Run submitting[kBoards];
+    int submittingSpGames = 0;
     int awaiting = 0;          // replies still owed
     bool sentRequests = false;
     bool failed = false;
@@ -168,6 +175,8 @@ struct Session {
     WorldBoard gotBoards[kBoards];
     bool gotBoard[kBoards] = {};
     int boardOrder = 0;        // HISCORES replies arrive in the order asked
+    TournamentState gotTour;
+    bool gotTourHistory = false;
 };
 
 std::unique_ptr<Session> session;
@@ -200,6 +209,11 @@ void SendRequests(Session& s) {
         ++s.awaiting;
         return;
     }
+    if (s.pin == PinAction::PlayerStats) {
+        s.Send("FB/1.3 PLAYERSTATS " + playerStatsQuery);
+        ++s.awaiting;
+        return;
+    }
     if (s.signIn) {
         const std::string nick = SubmitNick();
         // Shown beside this account's runs; the server keeps the last one it
@@ -207,6 +221,10 @@ void SendRequests(Session& s) {
         // reply is just not read.
         const std::string& country = GameSettings::Instance()->lastCountry();
         if (!country.empty()) s.Send("FB/1.3 COUNTRY " + country);
+        if (s.submittingSpGames > 0) {
+            s.Send("FB/1.3 SPGAME " + nick + " " + std::to_string(s.submittingSpGames));
+            ++s.awaiting;
+        }
         for (int b = 0; b < kBoards; ++b) {
             const Run& r = s.submitting[b];
             if (r.level <= 0) continue;
@@ -226,6 +244,8 @@ void SendRequests(Session& s) {
             s.Send("FB/1.3 HISCORES " + std::to_string(b));
             ++s.awaiting;
         }
+        s.Send("FB/1.3 TOUR HISTORY");
+        ++s.awaiting;
     }
 }
 
@@ -238,7 +258,7 @@ void HandleLine(Session& s, const std::string& line) {
             s.error = "The online board server needs an update.";
             return;
         }
-        if (s.pin != PinAction::None && minor < kPinProtoMinor) {
+        if (s.pin != PinAction::None && s.pin != PinAction::PlayerStats && minor < kPinProtoMinor) {
             s.failed = true;
             s.error = "The server can't do PINs yet. Try again after it is updated.";
             return;
@@ -262,6 +282,10 @@ void HandleLine(Session& s, const std::string& line) {
         }
         NoteSignedIn(payload.substr(3, 16));
         SendRequests(s);
+    } else if (ReplyTo(line, "SPGAME", payload)) {
+        pendingSpGames = std::max(0, pendingSpGames - s.submittingSpGames);
+        s.submittingSpGames = 0;
+        --s.awaiting;
     } else if (ReplyTo(line, "HISCORE", payload)) {
         // OK, or INVALID (which a retry would only repeat): either way the
         // server has answered for the oldest submission still owed.
@@ -306,6 +330,15 @@ void HandleLine(Session& s, const std::string& line) {
         const int b = s.boardOrder++;
         if (b < kBoards && s.gotBoards[b].Parse(payload)) s.gotBoard[b] = true;
         --s.awaiting;
+    } else if (const size_t th = line.find("TOUR_HISTORY: "); th != std::string::npos) {
+        if (s.gotTour.Apply(line.substr(th))) s.gotTourHistory = true;
+    } else if (ReplyTo(line, "PLAYERSTATS", payload)) {
+        if (s.pin == PinAction::PlayerStats) {
+            playerStats.Parse(payload);
+        }
+        --s.awaiting;
+    } else if (ReplyTo(line, "TOUR", payload)) {
+        --s.awaiting;
     }
 }
 
@@ -315,15 +348,17 @@ void Start(bool withBoards, bool deleteAccount = false, PinAction pin = PinActio
     auto s = std::make_unique<Session>();
     s->deleteAccount = deleteAccount;
     s->pin = pin;
-    const bool accountAction = deleteAccount || pin != PinAction::None;
+    const bool accountAction = deleteAccount || (pin != PinAction::None && pin != PinAction::PlayerStats);
     // Deleting needs the account's own signature whatever the setting says,
     // and sends nothing else: unsent runs belong to the account being deleted.
     // A PIN request likewise; the runs go in the next ordinary session, by
     // then under whichever account the device signs in as.
-    s->signIn = accountAction || SendingEnabled();
-    s->fetchBoards = withBoards && !accountAction;
-    if (s->signIn && !accountAction)
+    s->signIn = (accountAction || SendingEnabled()) && pin != PinAction::PlayerStats;
+    s->fetchBoards = withBoards && !accountAction && pin != PinAction::PlayerStats;
+    if (s->signIn && !accountAction) {
         for (int b = 0; b < kBoards; ++b) s->submitting[b] = pending[b];
+        s->submittingSpGames = pendingSpGames;
+    }
     const int port = testMode ? testPort : 0;
 #ifdef __WASM_PORT__
     // The browser reaches fb-server the way NetworkClient does: wss:// on 443
@@ -361,6 +396,11 @@ void Finish() {
         session.reset();
         return;
     }
+    if (s.pin == PinAction::PlayerStats) {
+        playerStatsLoading = false;
+        session.reset();
+        return;
+    }
     if (s.pin != PinAction::None) {
         if (complete && s.pinOk) {
             pinStatus = PinStatus::Done;
@@ -380,6 +420,7 @@ void Finish() {
     if (s.fetchBoards) {
         for (int b = 0; b < kBoards; ++b)
             if (s.gotBoard[b]) boards[b] = s.gotBoards[b];
+        if (s.gotTourHistory) tourHistory = s.gotTour.history;
         if (complete) {
             status = Status::Ready;
         } else {
@@ -399,6 +440,11 @@ bool Available() {
 
 bool SendingEnabled() {
     return Available() && GameSettings::Instance()->worldHighscoresEnabled();
+}
+
+void RecordSinglePlayerGame() {
+    if (!SendingEnabled()) return;
+    pendingSpGames = std::min(pendingSpGames + 1, 100);
 }
 
 void RecordRun(int track, int level, int timeMs, int shots) {
@@ -491,6 +537,27 @@ void ClearDeleteAccountStatus() {
 
 Status BoardStatus() { return status; }
 const WorldBoard& Board(int board) { return boards[board < 0 || board >= kBoards ? 0 : board]; }
+const std::vector<TournamentHistoryEntry>& TournamentHistory() { return tourHistory; }
+
+void RequestPlayerStats(const std::string& name) {
+    if (name.empty() || !Available()) return;
+    playerStats = PlayerStatsInfo{};
+    playerStatsQuery = name;
+    playerStatsLoading = true;
+    if (session) {
+        playerStatsWanted = true;
+    } else {
+        Start(false, false, PinAction::PlayerStats);
+    }
+}
+bool PlayerStatsLoading() { return playerStatsLoading; }
+const PlayerStatsInfo& GetPlayerStats() { return playerStats; }
+void ClearPlayerStats() {
+    playerStats = PlayerStatsInfo{};
+    playerStatsQuery.clear();
+    playerStatsLoading = false;
+    playerStatsWanted = false;
+}
 const std::string& LastError() { return lastError; }
 
 std::string SubmitNick() {
@@ -531,6 +598,9 @@ void Pump(bool inGame) {
             if (deleteWanted) {
                 deleteWanted = false;
                 Start(false, true);
+            } else if (playerStatsWanted) {
+                playerStatsWanted = false;
+                Start(false, false, PinAction::PlayerStats);
             } else if (pinWanted != PinAction::None) {
                 const PinAction a = pinWanted;
                 pinWanted = PinAction::None;

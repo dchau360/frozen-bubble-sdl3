@@ -244,6 +244,10 @@ public:
     bool weeklyLoaded = false;
     bool WeeklySupported() const { return serverProtoMinor >= 5; }
     bool RequestWeekly();
+    PlayerStatsInfo playerStats;
+    bool playerStatsLoaded = false;
+    std::string playerStatsQuery;
+    bool RequestPlayerStats(const std::string& name);
     // Re-requests at most every 30s -- called each frame the lobby is drawn,
     // so the Online sidebar's rank badges stay current as rounds finish.
     void MaybeRefreshWeekly();

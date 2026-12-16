@@ -105,11 +105,17 @@ private:
     // boards as a web page.
     bool viewWorld = false;
     bool viewPoints = false;  // which world board, while viewWorld
+    bool viewTournaments = false;
+    bool showingPlayerStats = false;
+    std::string playerStatsQuery;
     Uint64 worldFetchedAt = 0;
-    int ScopeTab() const { return viewWorld ? (viewPoints ? 1 : 2) : 0; }
+    int ScopeTab() const { return viewWorld ? (viewTournaments ? 3 : (viewPoints ? 1 : 2)) : 0; }
     void SetScopeTab(int tab);
     void SetViewWorld(bool world);
     void RenderWorldBoard();
+    void RenderTournamentBoard();
+    void RenderPlayerStatsCard();
+    void OpenPlayerStats(const std::string& name);
     bool TapWorldControls(float lx, float ly);
     void OpenWorldPage();
     // The world view's buttons: "Open in browser" (when there is a web page)
