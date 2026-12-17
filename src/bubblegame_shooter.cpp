@@ -134,19 +134,19 @@ void BubbleGame::DriveBot(BubbleArray &bArray, float deltaScale) {
         // the pocket empty, pocket a loaded bubble that has nowhere useful to
         // go when the next one does. A clear margin (two popped bubbles) so
         // the bot does not dither between two near-equal shots.
-        constexpr int kSwapMargin = 24;
+        const int swapMargin = (skill == BubbleAI::Skill::Hard) ? 24 : 48;
         if (skill != BubbleAI::Skill::Easy && FireNextAllowed()) {
             if (bArray.pocketColor >= 0 && bArray.pocketColor != bArray.curLaunch) {
                 const BubbleAI::Shot pocketShot =
                     BubbleAI::ChooseShot(bArray, bArray.pocketColor, isMini, skill, &bArray.botRng, goal);
-                if (pocketShot.valid && (!shot.valid || pocketShot.score > shot.score + kSwapMargin)) {
+                if (pocketShot.valid && (!shot.valid || pocketShot.score > shot.score + swapMargin)) {
                     shot = pocketShot;
                     bArray.botSwap = true;
                 }
             } else if (bArray.pocketColor < 0 && bArray.nextBubble != bArray.curLaunch) {
                 const BubbleAI::Shot nextShot =
                     BubbleAI::ChooseShot(bArray, bArray.nextBubble, isMini, skill, &bArray.botRng, goal);
-                if (nextShot.valid && (!shot.valid || nextShot.score > shot.score + kSwapMargin)) {
+                if (nextShot.valid && (!shot.valid || nextShot.score > shot.score + swapMargin)) {
                     // Pocketing fires nothing, so there is nothing to aim:
                     // press now and choose again with the new bubble.
                     bArray.botSwap = true;
@@ -157,17 +157,22 @@ void BubbleGame::DriveBot(BubbleArray &bArray, float deltaScale) {
             }
         }
         // No angle lands anywhere -- fire straight up rather than freezing.
-        bArray.botTargetAngle = shot.valid ? shot.angle : (float)PI / 2.0f;
+        float targetAngle = shot.valid ? shot.angle : (float)PI / 2.0f;
+        // Slight human aim imprecision on Easy and Normal so tight bank shots
+        // can occasionally slip. Hard stays crisp.
+        if (shot.valid && skill != BubbleAI::Skill::Hard) {
+            bArray.botRng = bArray.botRng * 1103515245u + 12345u;
+            const float u = static_cast<float>((bArray.botRng >> 16) & 0x7fff) / 16383.5f - 1.0f;
+            const float jitter = (skill == BubbleAI::Skill::Easy) ? 0.05f : 0.025f;
+            targetAngle = std::clamp(targetAngle + u * jitter, 0.1f, static_cast<float>(PI) - 0.1f);
+        }
+        bArray.botTargetAngle = targetAngle;
 
-        // A short, varying pause so several bots do not move in lockstep,
-        // scaled by skill -- a stronger player also reacts faster, not just
-        // aims better. Advanced unconditionally rather than reusing whatever
-        // ChooseShot left in botRng: Hard's branch never calls its own
-        // random draw, so without this every one of a Hard bot's shots would
-        // pause for exactly the same number of frames all match.
+        // Human-paced think pause scaled by skill (in 60fps frames):
+        // Easy ~1.6-2.8s, Normal ~0.93-1.87s, Hard ~0.60-1.27s.
         bArray.botRng = bArray.botRng * 1103515245u + 12345u;
-        const int thinkBase   = bArray.botSkill <= 0 ? 20 : bArray.botSkill == 1 ? 10 : 4;
-        const int thinkSpread = bArray.botSkill <= 0 ? 24 : bArray.botSkill == 1 ? 18 : 10;
+        const int thinkBase   = bArray.botSkill <= 0 ? 96 : bArray.botSkill == 1 ? 56 : 36;
+        const int thinkSpread = bArray.botSkill <= 0 ? 72 : bArray.botSkill == 1 ? 56 : 40;
         bArray.botThinkFrames = thinkBase + (int)((bArray.botRng >> 16) % thinkSpread);
     }
 
