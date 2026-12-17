@@ -343,25 +343,22 @@ Shot ChooseShot(BubbleArray &board, int colour, bool isMini, Skill skill,
         }
         ranked.push_back({angle, score, row, colIdx, true});
     };
-    // A stronger bot sweeps a finer fan: a cell can sit behind an island of
-    // angles a degree wide, between two fan angles that both land elsewhere,
-    // and only a finer sweep sees it at all. Hard looks 4x as closely as the
-    // base fan, Normal 2x.
-    const int density = skill == Skill::Hard ? 4 : skill == Skill::Normal ? 2 : 1;
+    // Hard sweeps 4x the base fan plus quarter-step gap probing so it can
+    // find narrow pockets; Normal and Easy stick to the base 61-angle
+    // fan (~3 degrees apart) like a human aiming without pixel-perfect tools.
+    const int density = skill == Skill::Hard ? 4 : 1;
     const int fan = (kCandidates - 1) * density + 1;
     const float spacing = (kMaxAngle - kMinAngle) / static_cast<float>(fan - 1);
     std::vector<std::pair<int, int>> landed(fan);
     for (int i = 0; i < fan; ++i)
         consider(kMinAngle + spacing * static_cast<float>(i), &landed[i].first, &landed[i].second);
-    // Between two neighbours that land in different cells there may be a
-    // third cell reachable only through a band narrower than the fan's
-    // spacing -- a pocket behind two bubbles, a tight bank shot. Look there
-    // too, at a quarter of the spacing.
-    for (int i = 0; i + 1 < fan; ++i) {
-        if (landed[i] == landed[i + 1]) continue;
-        for (int k = 1; k <= 3; ++k) {
-            int r, c;
-            consider(kMinAngle + spacing * (static_cast<float>(i) + 0.25f * static_cast<float>(k)), &r, &c);
+    if (skill == Skill::Hard) {
+        for (int i = 0; i + 1 < fan; ++i) {
+            if (landed[i] == landed[i + 1]) continue;
+            for (int k = 1; k <= 3; ++k) {
+                int r, c;
+                consider(kMinAngle + spacing * (static_cast<float>(i) + 0.25f * static_cast<float>(k)), &r, &c);
+            }
         }
     }
     if (ranked.empty()) return {};
@@ -384,10 +381,14 @@ Shot ChooseShot(BubbleArray &board, int colour, bool isMini, Skill skill,
         case Skill::Hard:
             pick = 0;
             break;
-        case Skill::Normal:
-            // Usually right, occasionally settles for the next best board.
-            if (distinct.size() > 1 && next_random() % 4 == 0) pick = 1;
+        case Skill::Normal: {
+            // Usually solid, but misses the single optimal line often enough
+            // to feel human (55% best, 30% second best, 15% third best).
+            const int roll = next_random() % 20;
+            if (distinct.size() > 2 && roll >= 17) pick = 2;
+            else if (distinct.size() > 1 && roll >= 11) pick = 1;
             break;
+        }
         case Skill::Easy:
             // Reported live as still too strong: half the time landing the
             // objectively best shot on the board, and the other half
