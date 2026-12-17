@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.4.177
+
+- **Human-paced bots.** Slowed down bot think pauses across all three skill levels (Easy 1.6–2.8s, Normal 0.9–1.9s, Hard 0.6–1.3s), restricted pixel-tight gap probing to Hard, added subtle aim imprecision on Easy and Normal, and made Normal bot shot selection and swaps feel more human.
+
 ## v2.4.176
 
 - **Redesigned tournament UI.** Full-width **Create Tournament** setup rows with LEFT/RIGHT stepping and dynamic Race target / Time limit rows, a 16-slot visual registration grid with `HOST` badge and readiness counter, two-line match cards with proper bracket tree connectors, centered 4-player brackets, and clickable section tabs for 16-player brackets.
